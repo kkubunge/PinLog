@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -108,6 +109,7 @@ fun LogEditorSheet(
     preselectedRegion: KoreaRegion? = null,
     copyMedia: suspend (Uri) -> MediaItem?,
     resolveMediaFile: (String) -> File,
+    onAddCustomRegion: (name: String, category: RegionCategory, provinceCode: String, lat: Double?, lng: Double?) -> KoreaRegion?,
     onDismiss: () -> Unit,
     onSave: (TravelLog) -> Unit,
 ) {
@@ -722,9 +724,20 @@ fun LogEditorSheet(
     }
 
     if (showRegionPicker) {
+        val defaultProvCode = selectedRegion?.provinceCode
+            ?: detectedLat?.let { lat ->
+                detectedLng?.let { lng -> catalog.findByPointOffline(lat, lng)?.provinceCode }
+            }
+            ?: catalog.provinces.firstOrNull()?.code
+            ?: "11"
+
         RegionPickerDialog(
             catalog = catalog,
             selectedRegionId = selectedRegion?.id,
+            defaultProvinceCode = defaultProvCode,
+            detectedLat = detectedLat,
+            detectedLng = detectedLng,
+            onAddCustomRegion = onAddCustomRegion,
             onSelect = { region ->
                 selectedRegion = region
                 showRegionPicker = false
@@ -749,17 +762,23 @@ fun LogEditorSheet(
 private fun RegionPickerDialog(
     catalog: KoreaMapCatalog,
     selectedRegionId: String?,
+    defaultProvinceCode: String,
+    detectedLat: Double?,
+    detectedLng: Double?,
+    onAddCustomRegion: (name: String, category: RegionCategory, provinceCode: String, lat: Double?, lng: Double?) -> KoreaRegion?,
     onSelect: (KoreaRegion) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<RegionCategory?>(null) } // null = 전체
     var selectedProvinceShort by remember { mutableStateOf("전체") }
+    var showAddCustomDialog by remember { mutableStateOf(false) }
+
     val provinceTabs = remember(catalog) {
         listOf("전체") + catalog.provinces.map { it.shortName }
     }
 
-    val filtered = remember(query, selectedCategory, selectedProvinceShort, catalog) {
+    val filtered = remember(query, selectedCategory, selectedProvinceShort, catalog.regions) {
         var base = catalog.searchRegions(query)
         if (selectedCategory != null) {
             base = base.filter { it.category == selectedCategory }
@@ -798,7 +817,7 @@ private fun RegionPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("검색 (예: 무의도, 설악산, 강릉, 제주도)") },
+                    placeholder = { Text("검색 (예: 원적산, 굴업도, 강릉, 제주도)") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -835,76 +854,255 @@ private fun RegionPickerDialog(
 
                 HorizontalDivider()
 
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(300.dp),
-                ) {
-                    items(filtered, key = { it.id }) { region ->
-                        val isSelected = region.id == selectedRegionId
-                        Surface(
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
+                if (filtered.isEmpty()) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                    ) {
+                        Text(
+                            text = if (query.isNotBlank()) {
+                                "'${query.trim()}' 지역이 목록에 없습니다."
                             } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                "일치하는 지역이 없습니다."
                             },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(region) },
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(onClick = { showAddCustomDialog = true }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (query.isNotBlank()) "'${query.trim()}' 직접 추가하기" else "새 지역 직접 추가하기",
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp),
+                    ) {
+                        items(filtered, key = { it.id }) { region ->
+                            val isSelected = region.id == selectedRegionId
+                            Surface(
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(region) },
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
-                                    Surface(
-                                        color = when (region.category) {
-                                            RegionCategory.ISLAND -> Color(0xFF0284C7).copy(alpha = 0.16f)
-                                            RegionCategory.MOUNTAIN -> Color(0xFF15803D).copy(alpha = 0.16f)
-                                            RegionCategory.SI_GUN -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                                        },
-                                        shape = RoundedCornerShape(6.dp),
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f),
                                     ) {
-                                        Text(
-                                            text = region.category.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
+                                        Surface(
                                             color = when (region.category) {
-                                                RegionCategory.ISLAND -> Color(0xFF0369A1)
-                                                RegionCategory.MOUNTAIN -> Color(0xFF166534)
-                                                RegionCategory.SI_GUN -> MaterialTheme.colorScheme.onSecondaryContainer
+                                                RegionCategory.ISLAND -> Color(0xFF0284C7).copy(alpha = 0.16f)
+                                                RegionCategory.MOUNTAIN -> Color(0xFF15803D).copy(alpha = 0.16f)
+                                                RegionCategory.SI_GUN -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                                             },
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            shape = RoundedCornerShape(6.dp),
+                                        ) {
+                                            Text(
+                                                text = region.category.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = when (region.category) {
+                                                    RegionCategory.ISLAND -> Color(0xFF0369A1)
+                                                    RegionCategory.MOUNTAIN -> Color(0xFF166534)
+                                                    RegionCategory.SI_GUN -> MaterialTheme.colorScheme.onSecondaryContainer
+                                                },
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = region.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         )
                                     }
-                                    Text(
-                                        text = region.displayName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showAddCustomDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (query.isNotBlank()) "'${query.trim()}' 직접 추가" else "목록에 없는 지역 직접 추가",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddCustomDialog) {
+        AddCustomRegionDialog(
+            catalog = catalog,
+            initialName = query.trim(),
+            initialCategory = selectedCategory ?: inferCategoryFromName(query.trim()),
+            initialProvinceCode = defaultProvinceCode,
+            detectedLat = detectedLat,
+            detectedLng = detectedLng,
+            onDismiss = { showAddCustomDialog = false },
+            onConfirm = { name, category, provCode ->
+                val created = onAddCustomRegion(name, category, provCode, detectedLat, detectedLng)
+                showAddCustomDialog = false
+                if (created != null) {
+                    onSelect(created)
+                }
+            },
+        )
+    }
+}
+
+private fun inferCategoryFromName(name: String): RegionCategory {
+    val clean = name.trim()
+    return when {
+        clean.endsWith("산") || clean.endsWith("봉") || clean.endsWith("오름") || clean.endsWith("령") || clean.endsWith("재") ->
+            RegionCategory.MOUNTAIN
+        clean.endsWith("도") || clean.endsWith("섬") ->
+            RegionCategory.ISLAND
+        else -> RegionCategory.MOUNTAIN
+    }
+}
+
+@Composable
+private fun AddCustomRegionDialog(
+    catalog: KoreaMapCatalog,
+    initialName: String,
+    initialCategory: RegionCategory,
+    initialProvinceCode: String,
+    detectedLat: Double?,
+    detectedLng: Double?,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, category: RegionCategory, provinceCode: String) -> Unit,
+) {
+    var name by remember { mutableStateOf(initialName) }
+    var category by remember { mutableStateOf(initialCategory) }
+    var provinceCode by remember { mutableStateOf(initialProvinceCode) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "새 지역 직접 추가",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { next ->
+                        name = next
+                        val trimmed = next.trim()
+                        if (trimmed.endsWith("산") || trimmed.endsWith("봉") || trimmed.endsWith("오름")) {
+                            category = RegionCategory.MOUNTAIN
+                        } else if (trimmed.endsWith("도") || trimmed.endsWith("섬")) {
+                            category = RegionCategory.ISLAND
+                        }
+                    },
+                    label = { Text("지역 이름 (예: 원적산, 소무의도)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "구분",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RegionCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = category == cat,
+                                onClick = { category = cat },
+                                label = { Text(cat.label) },
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "소속 시·도",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(catalog.provinces, key = { it.code }) { prov ->
+                            FilterChip(
+                                selected = provinceCode == prov.code,
+                                onClick = { provinceCode = prov.code },
+                                label = { Text(prov.shortName) },
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = if (detectedLat != null && detectedLng != null) {
+                        "업로드한 사진의 GPS 위치가 지도의 핀 좌표로 자동 저장됩니다."
+                    } else {
+                        "사진 GPS가 없어 선택한 시·도의 대표 위치에 핀이 표시됩니다."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("취소")
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Button(
+                        onClick = { onConfirm(name.trim(), category, provinceCode) },
+                        enabled = name.trim().isNotEmpty(),
+                    ) {
+                        Text("추가하고 선택")
                     }
                 }
             }

@@ -4,10 +4,13 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.kkubunge.pinlog.location.MediaMetadataExtractor
+import com.kkubunge.pinlog.model.CustomRegion
+import com.kkubunge.pinlog.model.KoreaRegion
 import com.kkubunge.pinlog.model.MediaItem
 import com.kkubunge.pinlog.model.MediaType
 import com.kkubunge.pinlog.model.PinLogDatabase
 import com.kkubunge.pinlog.model.PinLogSettings
+import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.model.TravelLog
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +40,9 @@ class PinLogRepository(
     private val dbFile: File = File(appContext.filesDir, "pinlog_data.json")
     val mediaDir: File = File(appContext.filesDir, "media").apply { mkdirs() }
 
-    private val _database = MutableStateFlow(loadDatabase())
+    private val _database = MutableStateFlow(
+        loadDatabase().also { loaded -> catalog.setCustomRegions(loaded.customRegions) },
+    )
     val database: StateFlow<PinLogDatabase> = _database.asStateFlow()
 
     private val _regionSummaries = MutableStateFlow(buildSummaries(_database.value.logs))
@@ -78,6 +83,7 @@ class PinLogRepository(
 
     @Synchronized
     private fun saveDatabase(updated: PinLogDatabase) {
+        catalog.setCustomRegions(updated.customRegions)
         _database.value = updated
         _regionSummaries.value = buildSummaries(updated.logs)
         runCatching {
@@ -178,6 +184,41 @@ class PinLogRepository(
         }.getOrDefault("")
     }
 
+    fun addCustomRegion(
+        name: String,
+        category: RegionCategory,
+        provinceCode: String,
+        latitude: Double?,
+        longitude: Double?,
+    ): KoreaRegion? {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return null
+        val prov = catalog.findProvinceByCode(provinceCode) ?: return null
+
+        // 동일 시·도에 같은 이름·카테고리가 이미 있으면 기존 항목 반환
+        val existing = catalog.regions.firstOrNull {
+            it.provinceCode == provinceCode &&
+                it.category == category &&
+                it.cityName.equals(cleanName, ignoreCase = true)
+        }
+        if (existing != null) return existing
+
+        val lat = latitude ?: prov.centerLat
+        val lng = longitude ?: prov.centerLng
+        val custom = CustomRegion(
+            id = "CUSTOM_${UUID.randomUUID().toString().take(8)}",
+            category = category,
+            provinceCode = provinceCode,
+            name = cleanName,
+            latitude = lat,
+            longitude = lng,
+            radiusKm = 2.0,
+        )
+        val current = _database.value
+        saveDatabase(current.copy(customRegions = current.customRegions + custom))
+        return catalog.findById(custom.id)
+    }
+
     fun upsertLog(log: TravelLog) {
         val current = _database.value
         val existingIdx = current.logs.indexOfFirst { it.id == log.id }
@@ -211,6 +252,12 @@ class PinLogRepository(
 
     fun importBackupJson(rawJson: String): Result<Int> = runCatching {
         val imported = migrateLegacyRegionIds(json.decodeFromString<PinLogDatabase>(rawJson))
+        val mergedCustoms = (_database.value.customRegions + imported.customRegions)
+            .associateBy { it.id }
+            .values
+            .toList()
+        catalog.setCustomRegions(mergedCustoms)
+
         val mergedById = _database.value.logs.associateBy { it.id }.toMutableMap()
         var addedOrUpdated = 0
         for (log in imported.logs) {
@@ -219,7 +266,12 @@ class PinLogRepository(
                 addedOrUpdated++
             }
         }
-        saveDatabase(_database.value.copy(logs = mergedById.values.toList()))
+        saveDatabase(
+            _database.value.copy(
+                logs = mergedById.values.toList(),
+                customRegions = mergedCustoms,
+            ),
+        )
         addedOrUpdated
     }
 }

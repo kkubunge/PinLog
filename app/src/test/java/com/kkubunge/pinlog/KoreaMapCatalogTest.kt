@@ -1,6 +1,7 @@
 package com.kkubunge.pinlog
 
 import com.kkubunge.pinlog.data.KoreaMapCatalog
+import com.kkubunge.pinlog.model.CustomRegion
 import com.kkubunge.pinlog.model.RegionCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -148,5 +149,29 @@ class KoreaMapCatalogTest {
             locality = "군위군",
         )
         assertEquals("22320", legacyGunwi?.id)
+    }
+
+    @Test
+    fun supportsUserCustomRegionsInCatalogAndOfflineGps() {
+        val custom = CustomRegion(
+            id = "CUSTOM_WONJEOK",
+            category = RegionCategory.MOUNTAIN,
+            provinceCode = "23",
+            name = "원적산",
+            latitude = 37.5030,
+            longitude = 126.7010,
+            radiusKm = 2.0,
+        )
+        catalog.setCustomRegions(listOf(custom))
+
+        val byId = catalog.findById("CUSTOM_WONJEOK")
+        assertNotNull(byId)
+        assertEquals("원적산", byId?.cityName)
+        assertEquals(RegionCategory.MOUNTAIN, byId?.category)
+
+        val byGps = catalog.findByPointOffline(37.5035, 126.7015)
+        assertEquals("원적산", byGps?.cityName)
+
+        assertTrue(catalog.searchRegions("원적산").any { it.id == "CUSTOM_WONJEOK" })
     }
 }

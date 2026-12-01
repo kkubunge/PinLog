@@ -310,6 +310,9 @@ fun PinLogApp(
             preselectedRegion = editorPreselectedRegion,
             copyMedia = { uri -> repository.copyMediaToInternal(uri) },
             resolveMediaFile = repository::getMediaFile,
+            onAddCustomRegion = { name, category, provCode, lat, lng ->
+                repository.addCustomRegion(name, category, provCode, lat, lng)
+            },
             onDismiss = {
                 editorVisible = false
                 editingLog = null

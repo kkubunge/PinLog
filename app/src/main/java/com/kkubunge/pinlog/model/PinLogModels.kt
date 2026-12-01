@@ -55,9 +55,21 @@ data class PinLogSettings(
 )
 
 @Serializable
+data class CustomRegion(
+    val id: String,
+    val category: RegionCategory = RegionCategory.MOUNTAIN,
+    val provinceCode: String,
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val radiusKm: Double = 2.0,
+)
+
+@Serializable
 data class PinLogDatabase(
     val version: Int = 1,
     val logs: List<TravelLog> = emptyList(),
+    val customRegions: List<CustomRegion> = emptyList(),
     val settings: PinLogSettings = PinLogSettings(),
 )
 
@@ -75,6 +87,7 @@ data class KoreaProvince(
     val polygons: List<List<LatLngPoint>>,
 )
 
+@Serializable
 enum class RegionCategory(val label: String) {
     SI_GUN("시·군"),
     ISLAND("섬"),

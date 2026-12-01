@@ -1,6 +1,7 @@
 package com.kkubunge.pinlog.data
 
 import android.content.Context
+import com.kkubunge.pinlog.model.CustomRegion
 import com.kkubunge.pinlog.model.KoreaProvince
 import com.kkubunge.pinlog.model.KoreaRegion
 import com.kkubunge.pinlog.model.LatLngPoint
@@ -55,9 +56,49 @@ private data class RegionAssetDto(
  */
 class KoreaMapCatalog private constructor(
     val provinces: List<KoreaProvince>,
-    val regions: List<KoreaRegion>,
+    private val baseRegions: List<KoreaRegion>,
 ) {
-    private val regionById: Map<String, KoreaRegion> = regions.associateBy { it.id }
+    private val provinceByCode: Map<String, KoreaProvince> = provinces.associateBy { it.code }
+
+    @Volatile
+    private var _regions: List<KoreaRegion> = baseRegions
+
+    @Volatile
+    private var regionById: Map<String, KoreaRegion> = baseRegions.associateBy { it.id }
+
+    val regions: List<KoreaRegion>
+        get() = _regions
+
+    fun setCustomRegions(customs: List<CustomRegion>) {
+        val mapped = customs.mapNotNull { c ->
+            val prov = provinceByCode[c.provinceCode] ?: return@mapNotNull null
+            val display = when (c.category) {
+                RegionCategory.SI_GUN -> "${prov.shortName} · ${c.name}"
+                RegionCategory.ISLAND -> "${c.name} (섬 · ${prov.shortName})"
+                RegionCategory.MOUNTAIN -> "${c.name} (산 · ${prov.shortName})"
+            }
+            KoreaRegion(
+                id = c.id,
+                category = c.category,
+                provinceCode = prov.code,
+                provinceName = prov.name,
+                provinceShort = prov.shortName,
+                cityName = c.name,
+                shortLabel = c.name,
+                displayName = display,
+                centerLat = c.latitude,
+                centerLng = c.longitude,
+                radiusKm = c.radiusKm.coerceAtLeast(1.5),
+                aliases = listOf(c.name),
+                polygons = emptyList(),
+            )
+        }
+        val merged = baseRegions + mapped
+        _regions = merged
+        regionById = merged.associateBy { it.id }
+    }
+
+    fun findProvinceByCode(code: String): KoreaProvince? = provinceByCode[code]
 
     fun findById(regionId: String): KoreaRegion? = regionById[regionId]
 
@@ -343,7 +384,7 @@ class KoreaMapCatalog private constructor(
                     },
                 )
             }
-            return KoreaMapCatalog(provinces = provinces, regions = regions)
+            return KoreaMapCatalog(provinces = provinces, baseRegions = regions)
         }
 
         internal fun isPointInPolygon(lat: Double, lng: Double, ring: List<LatLngPoint>): Boolean {
