@@ -121,69 +121,67 @@ object MediaMetadataExtractor {
         return ExtractedMediaMetadata(MediaType.VIDEO, null, null, null, null)
     }
 
-    companion object {
-        private val iso6709Regex = Regex("""^\s*([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)""")
+    private val iso6709Regex = Regex("""^\s*([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)""")
 
-        internal fun isValidCoord(lat: Double?, lng: Double?): Boolean {
-            if (lat == null || lng == null) return false
-            if (lat.isNaN() || lng.isNaN()) return false
-            if (lat == 0.0 && lng == 0.0) return false
-            return lat in -90.0..90.0 && lng in -180.0..180.0
-        }
+    internal fun isValidCoord(lat: Double?, lng: Double?): Boolean {
+        if (lat == null || lng == null) return false
+        if (lat.isNaN() || lng.isNaN()) return false
+        if (lat == 0.0 && lng == 0.0) return false
+        return lat in -90.0..90.0 && lng in -180.0..180.0
+    }
 
-        /**
-         * 동영상 메타데이터의 ISO 6709 위치 문자열(예: "+37.7956+128.8965/")을 파싱한다.
-         */
-        internal fun parseIso6709Location(raw: String?): Pair<Double, Double>? {
-            if (raw.isNullOrBlank()) return null
-            val match = iso6709Regex.find(raw) ?: return null
-            val lat = match.groupValues.getOrNull(1)?.toDoubleOrNull() ?: return null
-            val lng = match.groupValues.getOrNull(2)?.toDoubleOrNull() ?: return null
-            return if (isValidCoord(lat, lng)) lat to lng else null
-        }
+    /**
+     * 동영상 메타데이터의 ISO 6709 위치 문자열(예: "+37.7956+128.8965/")을 파싱한다.
+     */
+    internal fun parseIso6709Location(raw: String?): Pair<Double, Double>? {
+        if (raw.isNullOrBlank()) return null
+        val match = iso6709Regex.find(raw) ?: return null
+        val lat = match.groupValues.getOrNull(1)?.toDoubleOrNull() ?: return null
+        val lng = match.groupValues.getOrNull(2)?.toDoubleOrNull() ?: return null
+        return if (isValidCoord(lat, lng)) lat to lng else null
+    }
 
-        internal fun parseExifDateMillis(raw: String?): Long? {
-            if (raw.isNullOrBlank()) return null
-            val formats = listOf("yyyy:MM:dd HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy:MM:dd")
-            for (pattern in formats) {
-                val parsed = runCatching {
-                    SimpleDateFormat(pattern, Locale.US).apply {
-                        timeZone = TimeZone.getTimeZone("Asia/Seoul")
-                    }.parse(raw.trim())
-                }.getOrNull()
-                if (parsed != null) return parsed.time
-            }
-            return null
+    internal fun parseExifDateMillis(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        val formats = listOf("yyyy:MM:dd HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy:MM:dd")
+        for (pattern in formats) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("Asia/Seoul")
+                }.parse(raw.trim())
+            }.getOrNull()
+            if (parsed != null) return parsed.time
         }
+        return null
+    }
 
-        internal fun parseVideoDateMillis(raw: String?): Long? {
-            if (raw.isNullOrBlank()) return null
-            val clean = raw.trim()
-            val utcFormats = listOf("yyyyMMdd'T'HHmmss.SSS'Z'", "yyyyMMdd'T'HHmmss'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")
-            for (pattern in utcFormats) {
-                val parsed = runCatching {
-                    SimpleDateFormat(pattern, Locale.US).apply {
-                        timeZone = TimeZone.getTimeZone("UTC")
-                    }.parse(clean)
-                }.getOrNull()
-                if (parsed != null) return parsed.time
-            }
-            val localFormats = listOf("yyyyMMdd'T'HHmmss", "yyyy-MM-dd HH:mm:ss", "yyyy MM dd")
-            for (pattern in localFormats) {
-                val parsed = runCatching {
-                    SimpleDateFormat(pattern, Locale.US).apply {
-                        timeZone = TimeZone.getTimeZone("Asia/Seoul")
-                    }.parse(clean)
-                }.getOrNull()
-                if (parsed != null) return parsed.time
-            }
-            return null
+    internal fun parseVideoDateMillis(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        val clean = raw.trim()
+        val utcFormats = listOf("yyyyMMdd'T'HHmmss.SSS'Z'", "yyyyMMdd'T'HHmmss'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")
+        for (pattern in utcFormats) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }.parse(clean)
+            }.getOrNull()
+            if (parsed != null) return parsed.time
         }
+        val localFormats = listOf("yyyyMMdd'T'HHmmss", "yyyy-MM-dd HH:mm:ss", "yyyy MM dd")
+        for (pattern in localFormats) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("Asia/Seoul")
+                }.parse(clean)
+            }.getOrNull()
+            if (parsed != null) return parsed.time
+        }
+        return null
+    }
 
-        fun formatEpochToDateString(millis: Long): String {
-            return SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).apply {
-                timeZone = TimeZone.getTimeZone("Asia/Seoul")
-            }.format(Date(millis))
-        }
+    fun formatEpochToDateString(millis: Long): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Seoul")
+        }.format(Date(millis))
     }
 }
