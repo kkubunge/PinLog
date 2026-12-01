@@ -71,7 +71,7 @@ private const val MAP_MIN_LAT = 33.00
 private const val MAP_MAX_LAT = 38.72
 private val COS_REF_LAT = cos(Math.toRadians(35.8))
 
-private val provinceFillPalette = mapOf(
+private val provinceFillPaletteLight = mapOf(
     "11" to Color(0xFFFFF1E6),
     "21" to Color(0xFFEBF5F0),
     "22" to Color(0xFFF7EFE5),
@@ -91,6 +91,26 @@ private val provinceFillPalette = mapOf(
     "39" to Color(0xFFFDF1E4),
 )
 
+private val provinceFillPaletteDark = mapOf(
+    "11" to Color(0xFF2D3C4A),
+    "21" to Color(0xFF253944),
+    "22" to Color(0xFF2C3B46),
+    "23" to Color(0xFF243644),
+    "24" to Color(0xFF2D3A46),
+    "25" to Color(0xFF273945),
+    "26" to Color(0xFF243846),
+    "29" to Color(0xFF2A3948),
+    "31" to Color(0xFF273845),
+    "32" to Color(0xFF23383F),
+    "33" to Color(0xFF2B3B45),
+    "34" to Color(0xFF283743),
+    "35" to Color(0xFF243942),
+    "36" to Color(0xFF2A3842),
+    "37" to Color(0xFF263744),
+    "38" to Color(0xFF233742),
+    "39" to Color(0xFF2E3C47),
+)
+
 private fun geoToNormalized(lat: Double, lng: Double): Pair<Float, Float> {
     val u = ((lng - MAP_MIN_LNG) / (MAP_MAX_LNG - MAP_MIN_LNG)).toFloat()
     val v = ((MAP_MAX_LAT - lat) / (MAP_MAX_LAT - MAP_MIN_LAT)).toFloat()
@@ -107,24 +127,29 @@ fun KoreaIllustratedMap(
     selectedRegionId: String?,
     colorVisitedRegions: Boolean,
     showPinLabels: Boolean,
+    darkTheme: Boolean = false,
     onPinClick: (RegionSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f) }
+    val seaGradient = if (darkTheme) {
+        listOf(Color(0xFF0E1B26), Color(0xFF132534), Color(0xFF10202D))
+    } else {
+        listOf(Color(0xFFDCEEF5), Color(0xFFCDE5EF), Color(0xFFD5EAF1))
+    }
+    val provincePalette = if (darkTheme) provinceFillPaletteDark else provinceFillPaletteLight
+    val defaultLandFill = if (darkTheme) Color(0xFF263744) else Color(0xFFF6F2E8)
+    val landShadowColor = if (darkTheme) Color(0xFF070F16).copy(alpha = 0.55f) else Color(0xFF9ABCCB).copy(alpha = 0.45f)
+    val provinceBorderColor = if (darkTheme) Color(0xFF4F6D80) else Color(0xFF7D99A7)
+    val gridColor = if (darkTheme) Color(0xFF47697E).copy(alpha = 0.25f) else Color(0xFF8DB4C4).copy(alpha = 0.25f)
+    val seaLabelColor = if (darkTheme) Color(0xFF7CA4BC).copy(alpha = 0.50f) else Color(0xFF5D899C).copy(alpha = 0.55f)
+    val provinceLabelColor = if (darkTheme) Color(0xFFAAC3D1).copy(alpha = 0.72f) else Color(0xFF607683).copy(alpha = 0.65f)
 
     BoxWithConstraints(
         modifier = modifier
             .clipToBounds()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFDCEEF5),
-                        Color(0xFFCDE5EF),
-                        Color(0xFFD5EAF1),
-                    ),
-                ),
-            ),
+            .background(Brush.verticalGradient(colors = seaGradient)),
     ) {
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
@@ -200,7 +225,6 @@ fun KoreaIllustratedMap(
                 },
         ) {
             // 은은한 아틀라스 위·경선 격자
-            val gridColor = Color(0xFF8DB4C4).copy(alpha = 0.25f)
             for (lng in 125..132) {
                 val p1 = toScreen(MAP_MAX_LAT, lng.toDouble())
                 val p2 = toScreen(MAP_MIN_LAT, lng.toDouble())
@@ -217,13 +241,13 @@ fun KoreaIllustratedMap(
             provinces.forEach { province ->
                 province.polygons.forEach { ring ->
                     val path = buildRingPath(ring, ::toScreen, shadowOffset)
-                    drawPath(path, color = Color(0xFF9ABCCB).copy(alpha = 0.45f))
+                    drawPath(path, color = landShadowColor)
                 }
             }
 
             // 2단계: 시·도 일러스트 면 채우기
             provinces.forEach { province ->
-                val fill = provinceFillPalette[province.code] ?: Color(0xFFF6F2E8)
+                val fill = provincePalette[province.code] ?: defaultLandFill
                 province.polygons.forEach { ring ->
                     val path = buildRingPath(ring, ::toScreen)
                     drawPath(path, color = fill)
@@ -235,11 +259,11 @@ fun KoreaIllustratedMap(
                 summaries.forEach { summary ->
                     val isSelected = summary.region.id == selectedRegionId
                     val regionColor = when {
-                        isSelected -> CoralPin.copy(alpha = 0.48f)
-                        summary.visitCount >= 3 -> MintVisited.copy(alpha = 0.56f)
-                        else -> MintVisited.copy(alpha = 0.36f)
+                        isSelected -> CoralPin.copy(alpha = 0.52f)
+                        summary.visitCount >= 3 -> MintVisited.copy(alpha = if (darkTheme) 0.52f else 0.56f)
+                        else -> MintVisited.copy(alpha = if (darkTheme) 0.38f else 0.36f)
                     }
-                    val borderColor = if (isSelected) CoralPin else DeepTeal.copy(alpha = 0.55f)
+                    val borderColor = if (isSelected) CoralPin else DeepTeal.copy(alpha = 0.65f)
                     summary.region.polygons.forEach { ring ->
                         val path = buildRingPath(ring, ::toScreen)
                         drawPath(path, color = regionColor)
@@ -258,7 +282,7 @@ fun KoreaIllustratedMap(
                     val path = buildRingPath(ring, ::toScreen)
                     drawPath(
                         path,
-                        color = Color(0xFF7D99A7),
+                        color = provinceBorderColor,
                         style = Stroke(
                             width = (1.3f * (0.85f + zoom * 0.15f)).coerceAtMost(2.5f),
                             cap = StrokeCap.Round,
@@ -281,18 +305,21 @@ fun KoreaIllustratedMap(
             offset = toScreen(37.25, 130.05),
             widthPx = widthPx,
             heightPx = heightPx,
+            color = seaLabelColor,
         )
         SeaLabel(
             text = "서 해",
             offset = toScreen(35.85, 125.45),
             widthPx = widthPx,
             heightPx = heightPx,
+            color = seaLabelColor,
         )
         SeaLabel(
             text = "남 해",
             offset = toScreen(33.90, 128.45),
             widthPx = widthPx,
             heightPx = heightPx,
+            color = seaLabelColor,
         )
 
         // 시·도 약칭 라벨 (해당 도의 대표 중심)
@@ -306,7 +333,7 @@ fun KoreaIllustratedMap(
                         text = province.shortName,
                         fontSize = if (isMetro) 10.sp else 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color(0xFF607683).copy(alpha = 0.65f),
+                        color = provinceLabelColor,
                         modifier = Modifier.offset {
                             IntOffset(
                                 x = (pos.x - 14.dp.toPx()).roundToInt(),
@@ -327,6 +354,7 @@ fun KoreaIllustratedMap(
                     summary = summary,
                     isSelected = isSelected,
                     showLabel = showPinLabels || isSelected || zoom >= 1.5f,
+                    darkTheme = darkTheme,
                     screenPos = pos,
                     onClick = { onPinClick(summary) },
                 )
@@ -443,6 +471,7 @@ private fun SeaLabel(
     offset: Offset,
     widthPx: Float,
     heightPx: Float,
+    color: Color,
 ) {
     if (offset.x in 0f..widthPx && offset.y in 0f..heightPx) {
         val density = LocalDensity.current
@@ -451,7 +480,7 @@ private fun SeaLabel(
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 3.sp,
-            color = Color(0xFF5D899C).copy(alpha = 0.55f),
+            color = color,
             modifier = Modifier.offset {
                 with(density) {
                     IntOffset(
@@ -469,6 +498,7 @@ private fun RegionPinMarker(
     summary: RegionSummary,
     isSelected: Boolean,
     showLabel: Boolean,
+    darkTheme: Boolean,
     screenPos: Offset,
     onClick: () -> Unit,
 ) {
@@ -532,17 +562,32 @@ private fun RegionPinMarker(
         )
 
         if (showLabel) {
+            val labelBg = when {
+                isSelected -> DeepTeal
+                darkTheme -> Color(0xFF1A2936).copy(alpha = 0.94f)
+                else -> Color.White.copy(alpha = 0.94f)
+            }
+            val labelBorder = when {
+                isSelected -> Color.White
+                darkTheme -> Color(0xFF476378)
+                else -> Color(0xFFD2CBC0)
+            }
+            val labelTextColor = when {
+                isSelected -> Color.White
+                darkTheme -> Color(0xFFEAF2F8)
+                else -> Color(0xFF1F2A33)
+            }
             Surface(
-                color = if (isSelected) DeepTeal else Color.White.copy(alpha = 0.94f),
+                color = labelBg,
                 shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, if (isSelected) Color.White else Color(0xFFD2CBC0)),
+                border = BorderStroke(1.dp, labelBorder),
                 shadowElevation = 2.dp,
             ) {
                 Text(
                     text = summary.region.shortLabel,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isSelected) Color.White else Color(0xFF1F2A33),
+                    color = labelTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),

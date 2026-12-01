@@ -1,10 +1,13 @@
 package com.kkubunge.pinlog.location
 
+import android.content.ContentUris
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
 import com.kkubunge.pinlog.model.MediaType
 import kotlinx.coroutines.Dispatchers
@@ -24,19 +27,49 @@ data class ExtractedMediaMetadata(
 
 /**
  * 사진(EXIF) 및 동영상(MediaMetadataRetriever)에서 GPS 위도·경도와 촬영 날짜를 추출한다.
+ * Android 10~15 Photo Picker가 개인정보 보호로 GPS를 제거하는 경우,
+ * MediaStore 원본 URI를 역추적하여 `MediaStore.setRequireOriginal`로 원본 GPS를 복원한다.
  */
 object MediaMetadataExtractor {
 
     suspend fun extract(context: Context, uri: Uri, hintType: MediaType? = null): ExtractedMediaMetadata =
         withContext(Dispatchers.IO) {
             val resolvedType = hintType ?: detectMediaType(context, uri)
-            val targetUri = resolveOriginalMediaUri(context, uri)
+            val candidateUris = buildCandidateUris(context, uri, resolvedType)
 
-            if (resolvedType == MediaType.VIDEO) {
-                extractVideoMetadata(context, targetUri, fallbackUri = uri)
-            } else {
-                extractImageMetadata(context, targetUri, fallbackUri = uri)
+            var bestLat: Double? = null
+            var bestLng: Double? = null
+            var bestTakenAt: Long? = null
+            var bestDuration: Long? = null
+
+            for (cand in candidateUris) {
+                val meta = if (resolvedType == MediaType.VIDEO) {
+                    extractVideoMetadataOnce(context, cand)
+                } else {
+                    extractImageMetadataOnce(context, cand)
+                }
+                if (bestLat == null && meta.latitude != null && meta.longitude != null) {
+                    bestLat = meta.latitude
+                    bestLng = meta.longitude
+                }
+                if (bestTakenAt == null && meta.takenAtMillis != null) {
+                    bestTakenAt = meta.takenAtMillis
+                }
+                if (bestDuration == null && meta.durationMs != null) {
+                    bestDuration = meta.durationMs
+                }
+                if (bestLat != null && bestTakenAt != null) {
+                    break
+                }
             }
+
+            ExtractedMediaMetadata(
+                mediaType = resolvedType,
+                latitude = bestLat,
+                longitude = bestLng,
+                takenAtMillis = bestTakenAt,
+                durationMs = bestDuration,
+            )
         }
 
     fun detectMediaType(context: Context, uri: Uri): MediaType {
@@ -49,76 +82,171 @@ object MediaMetadataExtractor {
         return MediaType.IMAGE
     }
 
-    private fun resolveOriginalMediaUri(context: Context, uri: Uri): Uri {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == "content") {
-            val authority = uri.authority.orEmpty()
-            if (authority == MediaStore.AUTHORITY || authority.contains("media")) {
-                return runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
+    /**
+     * Photo Picker / Documents / MediaStore URI로부터 원본 GPS가 살아있는 후보 URI 목록을 구성한다.
+     */
+    private fun buildCandidateUris(context: Context, uri: Uri, type: MediaType): List<Uri> {
+        val list = LinkedHashSet<Uri>()
+
+        // 1. 이미 MediaStore URI인 경우 setRequireOriginal을 최우선 시도
+        if (uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY) {
+            val path = uri.path.orEmpty()
+            if (!path.contains("picker")) {
+                list.add(requireOriginalIfSupported(uri))
             }
+        }
+
+        // 2. Photo Picker 또는 DocumentsProvider URI에서 실제 MediaStore ID 추출 시도
+        extractMediaStoreId(uri)?.let { mediaId ->
+            val base = if (type == MediaType.VIDEO) {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+            val directMediaUri = ContentUris.withAppendedId(base, mediaId)
+            list.add(requireOriginalIfSupported(directMediaUri))
+            list.add(directMediaUri)
+        }
+
+        // 3. 원본 URI 자체 시도
+        list.add(requireOriginalIfSupported(uri))
+        list.add(uri)
+
+        // 4. 파일명 + 크기 기반으로 MediaStore 원본 항목 역추적
+        lookupOriginalByNameAndSize(context, uri, type)?.let { matchedUri ->
+            list.add(requireOriginalIfSupported(matchedUri))
+            list.add(matchedUri)
+        }
+
+        return list.toList()
+    }
+
+    private fun requireOriginalIfSupported(uri: Uri): Uri {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == "content") {
+            return runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
         }
         return uri
     }
 
-    private fun extractImageMetadata(context: Context, primaryUri: Uri, fallbackUri: Uri): ExtractedMediaMetadata {
-        val uris = if (primaryUri != fallbackUri) listOf(primaryUri, fallbackUri) else listOf(primaryUri)
-        for (u in uris) {
-            val result = runCatching {
-                context.contentResolver.openInputStream(u)?.use { input ->
-                    val exif = ExifInterface(input)
-                    val latLong = exif.latLong
-                    val lat = latLong?.getOrNull(0)?.takeIf { isValidCoord(it, latLong.getOrNull(1)) }
-                    val lng = latLong?.getOrNull(1)?.takeIf { isValidCoord(latLong.getOrNull(0), it) }
-                    val dateStr = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
-                        ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
-                        ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
-                    val takenAt = parseExifDateMillis(dateStr)
-                    ExtractedMediaMetadata(
-                        mediaType = MediaType.IMAGE,
-                        latitude = lat,
-                        longitude = lng,
-                        takenAtMillis = takenAt,
-                        durationMs = null,
-                    )
-                }
-            }.getOrNull()
-            if (result != null && (result.latitude != null || result.takenAtMillis != null)) {
-                return result
+    internal fun extractMediaStoreId(uri: Uri): Long? {
+        val uriStr = uri.toString()
+        // 예: content://media/picker/0/com.android.providers.media.photopicker/media/1000012345
+        // 예: content://media/picker_get_content/0/.../media/1000012345
+        val lastSeg = uri.lastPathSegment.orEmpty()
+        if (lastSeg.all { it.isDigit() } && lastSeg.isNotEmpty()) {
+            return lastSeg.toLongOrNull()
+        }
+        // 예: content://com.android.providers.media.documents/document/image:12345
+        if (uriStr.contains("media.documents")) {
+            val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull().orEmpty()
+            val afterColon = docId.substringAfter(':', "")
+            if (afterColon.all { it.isDigit() } && afterColon.isNotEmpty()) {
+                return afterColon.toLongOrNull()
             }
         }
-        return ExtractedMediaMetadata(MediaType.IMAGE, null, null, null, null)
+        return null
     }
 
-    private fun extractVideoMetadata(context: Context, primaryUri: Uri, fallbackUri: Uri): ExtractedMediaMetadata {
-        val uris = if (primaryUri != fallbackUri) listOf(primaryUri, fallbackUri) else listOf(primaryUri)
-        for (u in uris) {
-            val retriever = MediaMetadataRetriever()
-            val result = try {
-                retriever.setDataSource(context, u)
-                val locStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)
-                val dateStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)
-                val durStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-
-                val coords = parseIso6709Location(locStr)
-                val takenAt = parseVideoDateMillis(dateStr)
-                val durationMs = durStr?.toLongOrNull()
-
-                ExtractedMediaMetadata(
-                    mediaType = MediaType.VIDEO,
-                    latitude = coords?.first,
-                    longitude = coords?.second,
-                    takenAtMillis = takenAt,
-                    durationMs = durationMs,
-                )
-            } catch (_: Throwable) {
-                null
-            } finally {
-                runCatching { retriever.release() }
-            }
-            if (result != null && (result.latitude != null || result.takenAtMillis != null || result.durationMs != null)) {
-                return result
+    private fun lookupOriginalByNameAndSize(context: Context, uri: Uri, type: MediaType): Uri? {
+        var displayName: String? = null
+        var fileSize: Long? = null
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) displayName = c.getString(nameIdx)
+                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) fileSize = c.getLong(sizeIdx)
+                }
             }
         }
-        return ExtractedMediaMetadata(MediaType.VIDEO, null, null, null, null)
+
+        val name = displayName?.takeIf { it.isNotBlank() } ?: return null
+        val collection = if (type == MediaType.VIDEO) {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+
+        return runCatching {
+            val selection: String
+            val selectionArgs: Array<String>
+            if (fileSize != null && fileSize!! > 0L) {
+                selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.SIZE} = ?"
+                selectionArgs = arrayOf(name, fileSize.toString())
+            } else {
+                selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ?"
+                selectionArgs = arrayOf(name)
+            }
+            context.contentResolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                selection,
+                selectionArgs,
+                "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(0)
+                    ContentUris.withAppendedId(collection, id)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun extractImageMetadataOnce(context: Context, targetUri: Uri): ExtractedMediaMetadata {
+        return runCatching {
+            context.contentResolver.openInputStream(targetUri)?.use { input ->
+                val exif = ExifInterface(input)
+                val latLong = exif.latLong
+                val lat = latLong?.getOrNull(0)?.takeIf { isValidCoord(it, latLong.getOrNull(1)) }
+                val lng = latLong?.getOrNull(1)?.takeIf { isValidCoord(latLong.getOrNull(0), it) }
+                val dateStr = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                    ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
+                    ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+                val takenAt = parseExifDateMillis(dateStr)
+                ExtractedMediaMetadata(
+                    mediaType = MediaType.IMAGE,
+                    latitude = lat,
+                    longitude = lng,
+                    takenAtMillis = takenAt,
+                    durationMs = null,
+                )
+            }
+        }.getOrNull() ?: ExtractedMediaMetadata(MediaType.IMAGE, null, null, null, null)
+    }
+
+    private fun extractVideoMetadataOnce(context: Context, targetUri: Uri): ExtractedMediaMetadata {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, targetUri)
+            val locStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)
+            val dateStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)
+            val durStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+
+            val coords = parseIso6709Location(locStr)
+            val takenAt = parseVideoDateMillis(dateStr)
+            val durationMs = durStr?.toLongOrNull()
+
+            ExtractedMediaMetadata(
+                mediaType = MediaType.VIDEO,
+                latitude = coords?.first,
+                longitude = coords?.second,
+                takenAtMillis = takenAt,
+                durationMs = durationMs,
+            )
+        } catch (_: Throwable) {
+            ExtractedMediaMetadata(MediaType.VIDEO, null, null, null, null)
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     private val iso6709Regex = Regex("""^\s*([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)""")

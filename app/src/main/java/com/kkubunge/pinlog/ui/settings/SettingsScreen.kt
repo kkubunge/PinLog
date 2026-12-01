@@ -16,9 +16,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.kkubunge.pinlog.data.KoreaMapCatalog
+import com.kkubunge.pinlog.model.AppThemeMode
 import com.kkubunge.pinlog.model.PinLogSettings
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.ui.components.UpdateCenterCard
@@ -55,6 +60,7 @@ fun SettingsScreen(
     totalLogs: Int,
     settings: PinLogSettings,
     updateState: UpdateUiState,
+    onChangeThemeMode: (AppThemeMode) -> Unit,
     onToggleColorVisited: (Boolean) -> Unit,
     onTogglePinLabels: (Boolean) -> Unit,
     onExportBackupJson: () -> String,
@@ -185,7 +191,7 @@ fun SettingsScreen(
             }
         }
 
-        // 3. 지도 표시 설정
+        // 3. 화면 배경(테마) 및 지도 표시 설정
         item {
             ElevatedCard(
                 shape = RoundedCornerShape(18.dp),
@@ -196,10 +202,44 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "지도 스타일 설정",
+                        text = "화면 배경(테마) 및 지도 설정",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
+                    Text(
+                        text = "앱 배경과 일러스트 지도의 밝기를 폰 설정·화이트·다크 중 선택할 수 있습니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        AppThemeMode.entries.forEach { mode ->
+                            val selected = settings.themeMode == mode
+                            val icon = when (mode) {
+                                AppThemeMode.SYSTEM -> Icons.Default.BrightnessAuto
+                                AppThemeMode.LIGHT -> Icons.Default.LightMode
+                                AppThemeMode.DARK -> Icons.Default.DarkMode
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onChangeThemeMode(mode) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.height(16.dp),
+                                    )
+                                },
+                                label = { Text(mode.label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,

@@ -137,6 +137,7 @@ fun LogEditorSheet(
     var gpsStatusMessage by remember { mutableStateOf<String?>(null) }
     var gpsFound by remember { mutableStateOf<Boolean?>(null) }
     var showRegionPicker by remember { mutableStateOf(false) }
+    var showInAppGallery by remember { mutableStateOf(false) }
 
     fun handlePickedUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -205,12 +206,28 @@ fun LogEditorSheet(
         handlePickedUris(uris)
     }
 
+    fun hasReadMediaPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ==
+                PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) {
-        photoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-        )
+        if (hasReadMediaPermission()) {
+            showInAppGallery = true
+        } else {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+            )
+        }
     }
 
     fun launchGalleryWithLocationPermission() {
@@ -230,6 +247,8 @@ fun LogEditorSheet(
 
         if (needed.isNotEmpty()) {
             permissionLauncher.launch(needed.toTypedArray())
+        } else if (hasReadMediaPermission()) {
+            showInAppGallery = true
         } else {
             photoPickerLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
@@ -569,6 +588,17 @@ fun LogEditorSheet(
                 showRegionPicker = false
             },
             onDismiss = { showRegionPicker = false },
+        )
+    }
+
+    if (showInAppGallery) {
+        MediaGalleryPickerDialog(
+            maxSelection = 10,
+            onDismiss = { showInAppGallery = false },
+            onConfirm = { pickedUris ->
+                showInAppGallery = false
+                handlePickedUris(pickedUris)
+            },
         )
     }
 }

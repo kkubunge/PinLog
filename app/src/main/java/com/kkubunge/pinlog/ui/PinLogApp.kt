@@ -1,7 +1,9 @@
 package com.kkubunge.pinlog.ui
 
+import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,9 +41,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.kkubunge.pinlog.data.PinLogRepository
+import com.kkubunge.pinlog.model.AppThemeMode
 import com.kkubunge.pinlog.model.KoreaRegion
 import com.kkubunge.pinlog.model.MediaItem
 import com.kkubunge.pinlog.model.TravelLog
@@ -82,7 +88,22 @@ fun PinLogApp(
         activeRegionId?.let { id -> summaries.firstOrNull { it.region.id == id } }
     }
 
-    PinLogTheme {
+    val isSystemDark = isSystemInDarkTheme()
+    val darkTheme = when (db.settings.themeMode) {
+        AppThemeMode.SYSTEM -> isSystemDark
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
+
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.isAppearanceLightStatusBars = !darkTheme
+        controller.isAppearanceLightNavigationBars = !darkTheme
+    }
+
+    PinLogTheme(darkTheme = darkTheme) {
         Scaffold(
             topBar = {
                 Column(
@@ -207,6 +228,7 @@ fun PinLogApp(
                             selectedRegionId = activeRegionId,
                             colorVisitedRegions = db.settings.mapColorVisitedRegions,
                             showPinLabels = db.settings.showPinLabels,
+                            darkTheme = darkTheme,
                             onPinClick = { summary -> activeRegionId = summary.region.id },
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -229,6 +251,9 @@ fun PinLogApp(
                             totalLogs = db.logs.size,
                             settings = db.settings,
                             updateState = updateState,
+                            onChangeThemeMode = { mode ->
+                                repository.updateSettings { it.copy(themeMode = mode) }
+                            },
                             onToggleColorVisited = { enabled ->
                                 repository.updateSettings { it.copy(mapColorVisitedRegions = enabled) }
                             },

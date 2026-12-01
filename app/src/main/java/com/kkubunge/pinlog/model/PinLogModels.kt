@@ -38,11 +38,19 @@ data class TravelLog(
 )
 
 @Serializable
+enum class AppThemeMode(val label: String) {
+    SYSTEM("폰 설정"),
+    LIGHT("화이트"),
+    DARK("다크"),
+}
+
+@Serializable
 data class PinLogSettings(
     val autoCheckUpdateOnLaunch: Boolean = true,
     val skippedUpdateVersionCode: Int = 0,
     val mapColorVisitedRegions: Boolean = true,
     val showPinLabels: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
 )
 
 @Serializable
