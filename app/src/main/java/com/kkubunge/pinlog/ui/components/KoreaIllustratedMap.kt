@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -493,6 +494,14 @@ private fun SeaLabel(
     }
 }
 
+private val visitPinPalette = listOf(
+    Color(0xFFE64833), // 1회: 빨강
+    Color(0xFFF59E0B), // 2회: + 주황/골드
+    Color(0xFF10B981), // 3회: + 에메랄드 민트
+    Color(0xFF3B82F6), // 4회: + 코발트 블루
+    Color(0xFF8B5CF6), // 5회+: + 로열 퍼플
+)
+
 @Composable
 private fun RegionPinMarker(
     summary: RegionSummary,
@@ -503,23 +512,15 @@ private fun RegionPinMarker(
     onClick: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val scale by animateFloatAsState(targetValue = if (isSelected) 1.24f else 1.0f, label = "pinScale")
-    val pinWidthDp = 18.dp * scale
-    val pinHeightDp = 24.dp * scale
+    val scale by animateFloatAsState(targetValue = if (isSelected) 1.26f else 1.0f, label = "pinScale")
+    val pinWidthDp = 19.dp * scale
+    val pinHeightDp = 25.dp * scale
     val containerWidthDp = 88.dp
     val boxHalfWidthPx = with(density) { (containerWidthDp / 2f).toPx() }
     val tipYOffsetPx = with(density) { (pinHeightDp + 2.dp).toPx() }
 
-    val pinTopColor = when {
-        isSelected -> Color(0xFF2FA89A)
-        summary.visitCount >= 5 -> Color(0xFFE05236)
-        else -> Color(0xFFF28264)
-    }
-    val pinBottomColor = when {
-        isSelected -> DeepTeal
-        summary.visitCount >= 5 -> Color(0xFFB3321B)
-        else -> Color(0xFFD6563A)
-    }
+    val colorTier = summary.visitCount.coerceIn(1, 5)
+    val activeColors = visitPinPalette.take(colorTier)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -531,14 +532,14 @@ private fun RegionPinMarker(
                     y = (screenPos.y - tipYOffsetPx).roundToInt(),
                 )
             }
-            .size(width = containerWidthDp, height = 50.dp)
+            .size(width = containerWidthDp, height = 52.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             ),
     ) {
-        // 슬림한 정통 물방울(Teardrop) 지도 핀 벡터
+        // 방문 횟수(1~5+)에 따라 1색~5색으로 분할 채색되는 물방울(Teardrop) 지도 핀
         Canvas(
             modifier = Modifier.size(width = pinWidthDp, height = pinHeightDp + 3.dp),
         ) {
@@ -546,14 +547,14 @@ private fun RegionPinMarker(
             val h = size.height - 3.dp.toPx()
             val cx = w / 2f
 
-            // 바닥 타원 그림자 (핀 끝이 지도에 꽂힌 입체감)
+            // 바닥 타원 그림자
             drawOval(
-                color = Color.Black.copy(alpha = if (darkTheme) 0.38f else 0.22f),
+                color = Color.Black.copy(alpha = if (darkTheme) 0.40f else 0.22f),
                 topLeft = Offset(cx - w * 0.26f, h - 1.2.dp.toPx()),
                 size = Size(w * 0.52f, 3.6.dp.toPx()),
             )
 
-            // 물방울 핀 본체 경로 (상단 둥근 헤드 → 하단 뾰족한 팁)
+            // 물방울 핀 본체 경로
             val pinPath = Path().apply {
                 moveTo(cx, h)
                 cubicTo(
@@ -579,24 +580,50 @@ private fun RegionPinMarker(
                 close()
             }
 
+            // 핀 내부를 방문 횟수(1~5)만큼의 컬러 밴드로 균등 채색
+            clipPath(pinPath) {
+                val bandWidth = w / activeColors.size.toFloat()
+                activeColors.forEachIndexed { idx, bandColor ->
+                    drawRect(
+                        color = bandColor,
+                        topLeft = Offset(idx * bandWidth, 0f),
+                        size = Size(bandWidth + 0.6f, h),
+                    )
+                }
+                // 입체감을 살리는 은은한 상단 광택 & 하단 음영 오버레이
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.22f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.16f),
+                        ),
+                        startY = 0f,
+                        endY = h,
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(w, h),
+                )
+            }
+
+            // 선택 강조 외곽 링 + 깔끔한 흰색 테두리
+            if (isSelected) {
+                drawPath(
+                    path = pinPath,
+                    color = DeepTeal.copy(alpha = 0.85f),
+                    style = Stroke(width = 2.6.dp.toPx(), join = StrokeJoin.Round),
+                )
+            }
             drawPath(
                 path = pinPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(pinTopColor, pinBottomColor),
-                    startY = 0f,
-                    endY = h,
-                ),
-            )
-            drawPath(
-                path = pinPath,
-                color = Color.White.copy(alpha = 0.95f),
+                color = Color.White.copy(alpha = 0.96f),
                 style = Stroke(width = 1.25.dp.toPx(), join = StrokeJoin.Round),
             )
 
-            // 핀 헤드 중앙의 작은 흰색 홀(포인트)
+            // 핀 헤드 중앙의 작은 흰색 포인트 홀
             drawCircle(
                 color = Color.White,
-                radius = w * 0.17f,
+                radius = w * 0.16f,
                 center = Offset(cx, h * 0.36f),
             )
         }
