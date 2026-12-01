@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,10 +19,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -41,22 +46,20 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,6 +76,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import coil.ImageLoader
 import coil.compose.AsyncImage
@@ -96,7 +100,7 @@ private val presetTags = listOf("바다", "산", "맛집", "카페", "캠핑", "
 /**
  * 사진·동영상 업로드 시 GPS를 자동 분석하여 시/군을 작성하고 여행 기록을 저장하는 시트.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LogEditorSheet(
     catalog: KoreaMapCatalog,
@@ -110,7 +114,6 @@ fun LogEditorSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val regionResolver = remember(context, catalog) { KoreaRegionResolver(context, catalog) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val mediaImageLoader = remember(context) {
         ImageLoader.Builder(context)
@@ -150,6 +153,34 @@ fun LogEditorSheet(
     var gpsFound by remember { mutableStateOf<Boolean?>(null) }
     var showRegionPicker by remember { mutableStateOf(false) }
     var showInAppGallery by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges = remember(
+        selectedRegion,
+        placeTitle,
+        note,
+        mediaItems,
+        initialLog,
+        preselectedRegion,
+    ) {
+        if (initialLog == null) {
+            mediaItems.isNotEmpty() || placeTitle.isNotBlank() || note.isNotBlank() ||
+                (selectedRegion != null && selectedRegion?.id != preselectedRegion?.id)
+        } else {
+            selectedRegion?.id != initialLog.regionId ||
+                placeTitle != initialLog.placeTitle ||
+                note != initialLog.note ||
+                mediaItems != initialLog.mediaItems
+        }
+    }
+
+    fun requestClose() {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     fun handlePickedUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -277,33 +308,52 @@ fun LogEditorSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+    // 스와이프로 실수 닫힘이 발생하지 않도록 전체 화면 고정 다이얼로그로 표시한다.
+    Dialog(
+        onDismissRequest = { requestClose() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
     ) {
-        Column(
+        BackHandler { requestClose() }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = if (initialLog == null) "새 여행 기록하기" else "여행 기록 수정",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "닫기")
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = if (initialLog == null) "새 여행 기록하기" else "여행 기록 수정",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    IconButton(onClick = { requestClose() }) {
+                        Icon(Icons.Default.Close, contentDescription = "닫기")
+                    }
                 }
-            }
+                HorizontalDivider()
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
 
             // 1. 사진·동영상 업로드 및 GPS 자동 인식 카드
             OutlinedCard(
@@ -637,12 +687,38 @@ fun LogEditorSheet(
                     text = if (selectedRegion != null) {
                         "${selectedRegion!!.shortLabel} 핀에 저장하기"
                     } else {
-                        "시·군을 먼저 선택해 주세요"
+                        "시·군·섬·산을 먼저 선택해 주세요"
                     },
                     fontWeight = FontWeight.Bold,
                 )
             }
+            Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
         }
+    }
+
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            title = { Text("작성 취소") },
+            text = { Text("작성 중인 여행 기록이 저장되지 않았습니다. 정말 닫을까요?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        onDismiss()
+                    },
+                ) {
+                    Text("닫기", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardConfirm = false }) {
+                    Text("계속 작성")
+                }
+            },
+        )
     }
 
     if (showRegionPicker) {

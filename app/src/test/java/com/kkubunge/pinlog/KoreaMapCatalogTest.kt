@@ -54,6 +54,14 @@ class KoreaMapCatalogTest {
 
     @Test
     fun resolvesIslandsAndMountainsSeparatelyFromCities() {
+        val guleop = catalog.findByPointOffline(37.1945, 125.9950) // 인천 굴업도
+        assertEquals("굴업도", guleop?.cityName)
+        assertEquals(RegionCategory.ISLAND, guleop?.category)
+
+        val seonjaryeong = catalog.findByPointOffline(37.7010, 128.7515) // 대관령 선자령
+        assertEquals("선자령", seonjaryeong?.cityName)
+        assertEquals(RegionCategory.MOUNTAIN, seonjaryeong?.category)
+
         val muuui = catalog.findByPointOffline(37.3860, 126.4160) // 인천 무의도 하나개해수욕장
         assertEquals("무의도", muuui?.cityName)
         assertEquals(RegionCategory.ISLAND, muuui?.category)
