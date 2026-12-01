@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
+import com.kkubunge.pinlog.data.KoreaMapCatalog
+import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.model.TravelLog
 import com.kkubunge.pinlog.ui.theme.CoralPin
@@ -52,15 +56,17 @@ import com.kkubunge.pinlog.util.TripDurationUtils
 import java.io.File
 
 private enum class ArchiveMode(val label: String) {
-    BY_REGION("시·군별 모아보기"),
-    TIMELINE("전체 타임라인"),
+    BY_REGION("지역별"),
+    TIMELINE("타임라인"),
+    CONQUEST("정복현황"),
 }
 
 /**
- * 다녀온 시·군 목록과 전체 여행 타임라인을 검색·탐색하는 아카이브 화면.
+ * 다녀온 지역(시·군·섬·산) 목록, 전체 여행 타임라인, 광역자치단체별 정복현황을 탐색하는 아카이브 화면.
  */
 @Composable
 fun ArchiveScreen(
+    catalog: KoreaMapCatalog,
     summaries: List<RegionSummary>,
     logs: List<TravelLog>,
     resolveMediaFile: (String) -> File,
@@ -140,7 +146,15 @@ fun ArchiveScreen(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        if (logs.isEmpty()) {
+        if (mode == ArchiveMode.CONQUEST) {
+            ConquestStatusList(
+                catalog = catalog,
+                summaries = filteredSummaries,
+                totalLogsCount = logs.size,
+                onRegionClick = onRegionClick,
+                modifier = Modifier.weight(1f),
+            )
+        } else if (logs.isEmpty()) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -181,6 +195,171 @@ fun ArchiveScreen(
                         resolveMediaFile = resolveMediaFile,
                         onClick = { onLogClick(log) },
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConquestStatusList(
+    catalog: KoreaMapCatalog,
+    summaries: List<RegionSummary>,
+    totalLogsCount: Int,
+    onRegionClick: (RegionSummary) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val summariesByProvince = remember(summaries) {
+        summaries.groupBy { it.region.provinceCode }
+    }
+    val siGunCount = remember(summaries) { summaries.count { it.region.category == RegionCategory.SI_GUN } }
+    val islandCount = remember(summaries) { summaries.count { it.region.category == RegionCategory.ISLAND } }
+    val mountainCount = remember(summaries) { summaries.count { it.region.category == RegionCategory.MOUNTAIN } }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        // 상단 전체 요약 카드 (분수 없이 방문 지역 수와 총 횟수로 표시)
+        item {
+            ElevatedCard(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "대한민국 정복 현황",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "총 ${totalLogsCount}회 방문",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        text = "방문 지역 ${summaries.size}곳 (시·군 ${siGunCount} · 섬 ${islandCount} · 산 ${mountainCount})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        // 17개 광역자치단체별 방문 횟수(시·군·섬·산 포함) 및 방문 지역 칩 목록
+        items(catalog.provinces, key = { it.code }) { province ->
+            val regionSummaries = summariesByProvince[province.code].orEmpty()
+                .sortedByDescending { it.visitCount }
+            val provinceVisitCount = regionSummaries.sumOf { it.visitCount }
+
+            ElevatedCard(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = province.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (provinceVisitCount > 0) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        Surface(
+                            color = if (provinceVisitCount > 0) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = "${provinceVisitCount}회",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (provinceVisitCount > 0) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+
+                    if (regionSummaries.isEmpty()) {
+                        Text(
+                            text = "아직 방문한 지역이 없습니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        )
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            regionSummaries.forEach { summary ->
+                                val chipBg = when (summary.region.category) {
+                                    RegionCategory.ISLAND -> Color(0xFF0284C7).copy(alpha = 0.14f)
+                                    RegionCategory.MOUNTAIN -> Color(0xFF15803D).copy(alpha = 0.14f)
+                                    RegionCategory.SI_GUN -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                }
+                                val chipBorder = when (summary.region.category) {
+                                    RegionCategory.ISLAND -> Color(0xFF0284C7).copy(alpha = 0.35f)
+                                    RegionCategory.MOUNTAIN -> Color(0xFF15803D).copy(alpha = 0.35f)
+                                    RegionCategory.SI_GUN -> CoralPin.copy(alpha = 0.25f)
+                                }
+                                val chipText = when (summary.region.category) {
+                                    RegionCategory.ISLAND -> Color(0xFF0369A1)
+                                    RegionCategory.MOUNTAIN -> Color(0xFF166534)
+                                    RegionCategory.SI_GUN -> MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                                val chipLabel = if (summary.visitCount > 1) {
+                                    "${summary.region.shortLabel} (${summary.visitCount}회)"
+                                } else {
+                                    summary.region.shortLabel
+                                }
+                                Surface(
+                                    color = chipBg,
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, chipBorder),
+                                    modifier = Modifier.clickable { onRegionClick(summary) },
+                                ) {
+                                    Text(
+                                        text = chipLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = chipText,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

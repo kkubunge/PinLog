@@ -107,28 +107,6 @@ fun SettingsScreen(
         }
     }
 
-    val totalRegions = catalog.regions.size
-    val visitedCount = summaries.size
-    val totalProgress = if (totalRegions > 0) visitedCount.toFloat() / totalRegions.toFloat() else 0f
-
-    val visitedByCategory = remember(summaries, catalog) {
-        val visitedSet = summaries.map { it.region.id }.toSet()
-        RegionCategory.entries.map { cat ->
-            val allInCat = catalog.regions.filter { it.category == cat }
-            val hit = allInCat.count { it.id in visitedSet }
-            Triple(cat.label, hit, allInCat.size)
-        }
-    }
-
-    val visitedByProvince = remember(summaries, catalog) {
-        val visitedSet = summaries.map { it.region.id }.toSet()
-        catalog.provinces.map { prov ->
-            val allInProv = catalog.regions.filter { it.provinceCode == prov.code && it.category == RegionCategory.SI_GUN }
-            val hit = allInProv.count { it.id in visitedSet }
-            Triple(prov.shortName, hit, allInProv.size)
-        }.filter { it.third > 0 }
-    }
-
     if (showUpdateCategory) {
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -171,90 +149,7 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize(),
     ) {
-        // 1. 전국 시·군 정복 통계 카드
-        item {
-            ElevatedCard(
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "대한민국 시·군·섬·산 정복 현황",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "$visitedCount / $totalRegions 곳 방문 (${(totalProgress * 100).toInt()}%)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = "총 기록 ${totalLogs}건",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { totalProgress },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        visitedByCategory.forEach { (label, hit, total) ->
-                            Text(
-                                text = "$label $hit/$total",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    HorizontalDivider()
-
-                    visitedByProvince.forEach { (shortName, hit, total) ->
-                        val ratio = if (total > 0) hit.toFloat() / total.toFloat() else 0f
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = shortName,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.width(34.dp),
-                            )
-                            LinearProgressIndicator(
-                                progress = { ratio },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(7.dp),
-                            )
-                            Text(
-                                text = "$hit/$total",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(42.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. 화면 배경(테마) 및 지도 표시 설정
+        // 1. 화면 배경(테마) 및 지도 표시 설정
         item {
             ElevatedCard(
                 shape = RoundedCornerShape(18.dp),

@@ -236,6 +236,7 @@ fun PinLogApp(
 
                     PinLogTab.ARCHIVE -> {
                         ArchiveScreen(
+                            catalog = repository.catalog,
                             summaries = summaries,
                             logs = db.logs,
                             resolveMediaFile = repository::getMediaFile,
