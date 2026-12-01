@@ -1,6 +1,7 @@
 package com.kkubunge.pinlog.ui
 
 import android.app.Activity
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -31,12 +32,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,18 +75,35 @@ private enum class PinLogTab(val label: String, val icon: ImageVector) {
 fun PinLogApp(
     repository: PinLogRepository,
     updater: AppUpdater,
+    sharedMediaFlow: StateFlow<SharedMediaPayload?> = remember { MutableStateFlow(null) },
+    onConsumeSharedMedia: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val db by repository.database.collectAsState()
     val summaries by repository.regionSummaries.collectAsState()
     val updateState by updater.state.collectAsState()
+    val sharedPayload by sharedMediaFlow.collectAsState()
 
     var currentTab by remember { mutableStateOf(PinLogTab.MAP) }
     var activeRegionId by remember { mutableStateOf<String?>(null) }
     var editorVisible by remember { mutableStateOf(false) }
     var editingLog by remember { mutableStateOf<TravelLog?>(null) }
     var editorPreselectedRegion by remember { mutableStateOf<KoreaRegion?>(null) }
+    var editorInitialSharedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var viewingMedia by remember { mutableStateOf<Pair<MediaItem, TravelLog>?>(null) }
+
+    // 외부 갤러리 앱에서 '공유 -> PinLog'로 넘어온 사진·동영상을 즉시 새 기록 화면으로 연결
+    LaunchedEffect(sharedPayload?.requestId) {
+        val payload = sharedPayload ?: return@LaunchedEffect
+        if (payload.uris.isNotEmpty()) {
+            currentTab = PinLogTab.MAP
+            editingLog = null
+            editorPreselectedRegion = null
+            editorInitialSharedUris = payload.uris
+            editorVisible = true
+            onConsumeSharedMedia()
+        }
+    }
 
     val activeSummary = remember(summaries, activeRegionId) {
         activeRegionId?.let { id -> summaries.firstOrNull { it.region.id == id } }
@@ -308,6 +329,7 @@ fun PinLogApp(
             catalog = repository.catalog,
             initialLog = editingLog,
             preselectedRegion = editorPreselectedRegion,
+            initialSharedUris = editorInitialSharedUris,
             copyMedia = { uri -> repository.copyMediaToInternal(uri) },
             resolveMediaFile = repository::getMediaFile,
             onAddCustomRegion = { name, category, provCode, lat, lng ->
@@ -317,6 +339,7 @@ fun PinLogApp(
                 editorVisible = false
                 editingLog = null
                 editorPreselectedRegion = null
+                editorInitialSharedUris = emptyList()
             },
             onSave = { savedLog ->
                 repository.upsertLog(savedLog)
@@ -324,6 +347,7 @@ fun PinLogApp(
                 editorVisible = false
                 editingLog = null
                 editorPreselectedRegion = null
+                editorInitialSharedUris = emptyList()
             },
         )
     }

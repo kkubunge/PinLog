@@ -62,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +108,7 @@ fun LogEditorSheet(
     catalog: KoreaMapCatalog,
     initialLog: TravelLog? = null,
     preselectedRegion: KoreaRegion? = null,
+    initialSharedUris: List<Uri> = emptyList(),
     copyMedia: suspend (Uri) -> MediaItem?,
     resolveMediaFile: (String) -> File,
     onAddCustomRegion: (name: String, category: RegionCategory, provinceCode: String, lat: Double?, lng: Double?) -> KoreaRegion?,
@@ -252,6 +254,13 @@ fun LogEditorSheet(
         contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_MEDIA_ITEMS),
     ) { uris ->
         handlePickedUris(uris)
+    }
+
+    // 갤러리에서 '공유 -> PinLog'로 전달된 사진·동영상을 열자마자 자동 첨부 및 GPS·날짜 분석
+    LaunchedEffect(initialSharedUris) {
+        if (initialSharedUris.isNotEmpty()) {
+            handlePickedUris(initialSharedUris)
+        }
     }
 
     val documentPickerLauncher = rememberLauncherForActivityResult(
