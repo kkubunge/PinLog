@@ -256,7 +256,33 @@ fun KoreaIllustratedMap(
                 }
             }
 
-            // 3단계: 시·도 경계선 및 해안선 테두리 (방문 지역 음영 없이 깔끔한 일러스트 유지)
+            // 3단계: 방문한 시·군 영역 색칠 (단, #캠핑·#골프 전용 마커 지역은 음영 제외)
+            if (colorVisitedRegions) {
+                summaries.forEach { summary ->
+                    val shape = resolveMarkerShape(summary)
+                    if (shape == MapMarkerShape.CAMPING || shape == MapMarkerShape.GOLF) {
+                        return@forEach
+                    }
+                    val isSelected = summary.region.id == selectedRegionId
+                    val regionColor = when {
+                        isSelected -> CoralPin.copy(alpha = 0.52f)
+                        summary.visitCount >= 3 -> MintVisited.copy(alpha = if (darkTheme) 0.52f else 0.56f)
+                        else -> MintVisited.copy(alpha = if (darkTheme) 0.38f else 0.36f)
+                    }
+                    val borderColor = if (isSelected) CoralPin else DeepTeal.copy(alpha = 0.65f)
+                    summary.region.polygons.forEach { ring ->
+                        val path = buildRingPath(ring, ::toScreen)
+                        drawPath(path, color = regionColor)
+                        drawPath(
+                            path,
+                            color = borderColor,
+                            style = Stroke(width = if (isSelected) 2.2f else 1.2f, join = StrokeJoin.Round),
+                        )
+                    }
+                }
+            }
+
+            // 4단계: 시·도 경계선 및 해안선 테두리
             provinces.forEach { province ->
                 province.polygons.forEach { ring ->
                     val path = buildRingPath(ring, ::toScreen)
@@ -550,15 +576,21 @@ private fun RegionPinLabel(
         darkTheme -> Color(0xFFEAF2F8)
         else -> Color(0xFF1F2A33)
     }
-    val placeName = summary.logs
-        .firstOrNull { it.placeTitle.isNotBlank() }
-        ?.placeTitle
-        ?.trim()
-        ?: summary.region.shortLabel
-    val labelText = if (summary.visitCount > 1) {
-        "$placeName · ${summary.visitCount}"
+    val markerShape = remember(summary) { resolveMarkerShape(summary) }
+    val isCampingOrGolf = markerShape == MapMarkerShape.CAMPING || markerShape == MapMarkerShape.GOLF
+    val baseName = if (isCampingOrGolf) {
+        summary.logs
+            .firstOrNull { it.placeTitle.isNotBlank() }
+            ?.placeTitle
+            ?.trim()
+            ?: summary.region.shortLabel
     } else {
-        placeName
+        summary.region.shortLabel
+    }
+    val labelText = if (summary.visitCount > 1) {
+        "$baseName · ${summary.visitCount}"
+    } else {
+        baseName
     }
 
     Box(

@@ -49,7 +49,7 @@ enum class AppThemeMode(val label: String) {
 data class PinLogSettings(
     val autoCheckUpdateOnLaunch: Boolean = true,
     val skippedUpdateVersionCode: Int = 0,
-    val mapColorVisitedRegions: Boolean = false,
+    val mapColorVisitedRegions: Boolean = true,
     val showPinLabels: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
 )
