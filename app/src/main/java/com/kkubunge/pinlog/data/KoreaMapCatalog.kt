@@ -4,6 +4,7 @@ import android.content.Context
 import com.kkubunge.pinlog.model.KoreaProvince
 import com.kkubunge.pinlog.model.KoreaRegion
 import com.kkubunge.pinlog.model.LatLngPoint
+import com.kkubunge.pinlog.model.RegionCategory
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.InputStream
@@ -35,6 +36,7 @@ private data class RegionsAssetRoot(
 @Serializable
 private data class RegionAssetDto(
     val id: String,
+    val category: String = "SI_GUN",
     val provinceCode: String,
     val provinceName: String,
     val provinceShort: String,
@@ -43,6 +45,7 @@ private data class RegionAssetDto(
     val displayName: String,
     val centerLat: Double,
     val centerLng: Double,
+    val radiusKm: Double = 0.0,
     val aliases: List<String> = emptyList(),
     val polygons: List<List<List<Double>>> = emptyList(),
 )
@@ -78,13 +81,33 @@ class KoreaMapCatalog private constructor(
     }
 
     /**
-     * 네트워크 없이 내장 시·군 폴리곤(Point-in-Polygon)과 해안선 근접 거리로 시·군을 추론한다.
+     * 네트워크 없이 내장 섬·산 반경 및 시·군 폴리곤(Point-in-Polygon)으로 지역을 추론한다.
+     * 우선순위: 1) 개별 섬(무의도·우도·대부도 등) -> 2) 주요 명산(설악산·한라산·북한산 등) -> 3) 시·군 및 대형 섬 폴리곤
      */
     fun findByPointOffline(lat: Double, lng: Double): KoreaRegion? {
         if (!isLikelyInKorea(lat, lng)) return null
 
-        // 1순위: 시·군 폴리곤 내부 포함 여부
-        for (region in regions) {
+        // 1순위: 반경 기반 개별 섬(ISLAND)
+        val matchedIsland = regions
+            .filter { it.category == RegionCategory.ISLAND && it.radiusKm > 0.0 }
+            .map { it to haversineKm(lat, lng, it.centerLat, it.centerLng) }
+            .filter { (region, dist) -> dist <= region.radiusKm }
+            .minByOrNull { it.second }
+            ?.first
+        if (matchedIsland != null) return matchedIsland
+
+        // 2순위: 반경 기반 주요 명산(MOUNTAIN)
+        val matchedMountain = regions
+            .filter { it.category == RegionCategory.MOUNTAIN && it.radiusKm > 0.0 }
+            .map { it to haversineKm(lat, lng, it.centerLat, it.centerLng) }
+            .filter { (region, dist) -> dist <= region.radiusKm }
+            .minByOrNull { it.second }
+            ?.first
+        if (matchedMountain != null) return matchedMountain
+
+        // 3순위: 시·군 및 대형 섬(제주도·울릉도·거제도 등) 폴리곤 내부 포함 여부
+        val polygonRegions = regions.filter { it.polygons.isNotEmpty() }
+        for (region in polygonRegions) {
             for (ring in region.polygons) {
                 if (isPointInPolygon(lat, lng, ring)) {
                     return region
@@ -92,10 +115,10 @@ class KoreaMapCatalog private constructor(
             }
         }
 
-        // 2순위: 해안선·방파제·단순화 폴리곤 경계 오차 보정 (가장 가까운 폴리곤 꼭짓점 기준 25km 이내)
+        // 4순위: 해안선·방파제·단순화 폴리곤 경계 오차 보정 (가장 가까운 폴리곤 꼭짓점 기준 25km 이내)
         var bestByVertex: KoreaRegion? = null
         var bestVertexDistKm = Double.MAX_VALUE
-        for (region in regions) {
+        for (region in polygonRegions) {
             for (ring in region.polygons) {
                 for (pt in ring) {
                     val dist = haversineKm(lat, lng, pt.lat, pt.lng)
@@ -110,8 +133,8 @@ class KoreaMapCatalog private constructor(
             return bestByVertex
         }
 
-        // 3순위: 중심 좌표 최단 거리 (35km 이내)
-        val nearest = regions.minByOrNull { haversineKm(lat, lng, it.centerLat, it.centerLng) } ?: return null
+        // 5순위: 중심 좌표 최단 거리 (35km 이내)
+        val nearest = polygonRegions.minByOrNull { haversineKm(lat, lng, it.centerLat, it.centerLng) } ?: return null
         val distCenter = haversineKm(lat, lng, nearest.centerLat, nearest.centerLng)
         return if (distCenter <= 35.0) nearest else null
     }
@@ -131,6 +154,15 @@ class KoreaMapCatalog private constructor(
             .replace(",", " ")
             .trim()
         if (rawCombined.isBlank()) return null
+
+        // 0순위: 주소에 개별 섬(무의도·대부도·영흥도·우도 등)이나 명산 이름이 명시된 경우 우선 매칭
+        val spotMatch = regions
+            .filter { it.radiusKm > 0.0 }
+            .firstOrNull { spot ->
+                rawCombined.contains(spot.cityName) ||
+                    spot.aliases.any { alias -> alias.length >= 2 && rawCombined.contains(alias) }
+            }
+        if (spotMatch != null) return spotMatch
 
         val normProvinceCode = detectProvinceCode(adminArea.orEmpty(), rawCombined)
 
@@ -288,8 +320,14 @@ class KoreaMapCatalog private constructor(
                 )
             }
             val regions = regRoot.regions.map { dto ->
+                val cat = when (dto.category) {
+                    "ISLAND" -> RegionCategory.ISLAND
+                    "MOUNTAIN" -> RegionCategory.MOUNTAIN
+                    else -> RegionCategory.SI_GUN
+                }
                 KoreaRegion(
                     id = dto.id,
+                    category = cat,
                     provinceCode = dto.provinceCode,
                     provinceName = dto.provinceName,
                     provinceShort = dto.provinceShort,
@@ -298,6 +336,7 @@ class KoreaMapCatalog private constructor(
                     displayName = dto.displayName,
                     centerLat = dto.centerLat,
                     centerLng = dto.centerLng,
+                    radiusKm = dto.radiusKm,
                     aliases = dto.aliases,
                     polygons = dto.polygons.map { ring ->
                         ring.map { pt -> LatLngPoint(lat = pt[1], lng = pt[0]) }

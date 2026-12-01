@@ -83,6 +83,7 @@ import com.kkubunge.pinlog.location.MediaMetadataExtractor
 import com.kkubunge.pinlog.model.KoreaRegion
 import com.kkubunge.pinlog.model.MediaItem
 import com.kkubunge.pinlog.model.MediaType
+import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.TravelLog
 import com.kkubunge.pinlog.util.TripDurationUtils
 import kotlinx.coroutines.launch
@@ -457,13 +458,13 @@ fun LogEditorSheet(
                 ) {
                     Column {
                         Text(
-                            text = "행정구역 (시 · 군)",
+                            text = "지역 (시 · 군 · 섬 · 산)",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = selectedRegion?.displayName ?: "시 또는 군을 선택해 주세요 (필수)",
+                            text = selectedRegion?.displayName ?: "시·군·섬·산을 선택해 주세요 (필수)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (selectedRegion != null) {
@@ -676,18 +677,21 @@ private fun RegionPickerDialog(
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<RegionCategory?>(null) } // null = 전체
     var selectedProvinceShort by remember { mutableStateOf("전체") }
     val provinceTabs = remember(catalog) {
         listOf("전체") + catalog.provinces.map { it.shortName }
     }
 
-    val filtered = remember(query, selectedProvinceShort, catalog) {
-        val base = catalog.searchRegions(query)
-        if (selectedProvinceShort == "전체") {
-            base
-        } else {
-            base.filter { it.provinceShort == selectedProvinceShort }
+    val filtered = remember(query, selectedCategory, selectedProvinceShort, catalog) {
+        var base = catalog.searchRegions(query)
+        if (selectedCategory != null) {
+            base = base.filter { it.category == selectedCategory }
         }
+        if (selectedProvinceShort != "전체") {
+            base = base.filter { it.provinceShort == selectedProvinceShort }
+        }
+        base
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -698,7 +702,7 @@ private fun RegionPickerDialog(
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -706,7 +710,7 @@ private fun RegionPickerDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "시 · 군 선택 (${filtered.size}곳)",
+                        text = "시 · 군 · 섬 · 산 선택 (${filtered.size}곳)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -718,11 +722,30 @@ private fun RegionPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("시/군 또는 도 검색 (예: 강릉, 가평, 제주)") },
+                    placeholder = { Text("검색 (예: 무의도, 설악산, 강릉, 제주도)") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                // 카테고리 탭: 전체 / 시·군 / 섬 / 산
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        label = { Text("전체") },
+                    )
+                    RegionCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat.label) },
+                        )
+                    }
+                }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(provinceTabs) { tab ->
@@ -741,7 +764,7 @@ private fun RegionPickerDialog(
                     contentPadding = PaddingValues(vertical = 4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(320.dp),
+                        .height(300.dp),
                 ) {
                     items(filtered, key = { it.id }) { region ->
                         val isSelected = region.id == selectedRegionId
@@ -765,11 +788,37 @@ private fun RegionPickerDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             ) {
-                                Text(
-                                    text = region.displayName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Surface(
+                                        color = when (region.category) {
+                                            RegionCategory.ISLAND -> Color(0xFF0284C7).copy(alpha = 0.16f)
+                                            RegionCategory.MOUNTAIN -> Color(0xFF15803D).copy(alpha = 0.16f)
+                                            RegionCategory.SI_GUN -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                    ) {
+                                        Text(
+                                            text = region.category.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = when (region.category) {
+                                                RegionCategory.ISLAND -> Color(0xFF0369A1)
+                                                RegionCategory.MOUNTAIN -> Color(0xFF166534)
+                                                RegionCategory.SI_GUN -> MaterialTheme.colorScheme.onSecondaryContainer
+                                            },
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = region.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                }
                                 if (isSelected) {
                                     Icon(
                                         imageVector = Icons.Default.Check,

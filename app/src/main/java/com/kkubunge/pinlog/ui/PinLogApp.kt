@@ -165,7 +165,7 @@ fun PinLogApp(
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
-                                        text = "/ ${repository.catalog.regions.size} 시·군 · ${db.logs.size}건",
+                                        text = "/ ${repository.catalog.regions.size}곳 · ${db.logs.size}건",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )

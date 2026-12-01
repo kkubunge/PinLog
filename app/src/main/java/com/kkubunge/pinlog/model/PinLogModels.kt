@@ -75,8 +75,15 @@ data class KoreaProvince(
     val polygons: List<List<LatLngPoint>>,
 )
 
+enum class RegionCategory(val label: String) {
+    SI_GUN("시·군"),
+    ISLAND("섬"),
+    MOUNTAIN("산"),
+}
+
 data class KoreaRegion(
     val id: String,
+    val category: RegionCategory = RegionCategory.SI_GUN,
     val provinceCode: String,
     val provinceName: String,
     val provinceShort: String,
@@ -85,6 +92,7 @@ data class KoreaRegion(
     val displayName: String,
     val centerLat: Double,
     val centerLng: Double,
+    val radiusKm: Double = 0.0,
     val aliases: List<String>,
     val polygons: List<List<LatLngPoint>>,
 )

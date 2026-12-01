@@ -1,6 +1,7 @@
 package com.kkubunge.pinlog
 
 import com.kkubunge.pinlog.data.KoreaMapCatalog
+import com.kkubunge.pinlog.model.RegionCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -49,6 +50,36 @@ class KoreaMapCatalogTest {
         assertEquals("창원시", catalog.findByPointOffline(35.1469, 128.6596)?.cityName)
         assertEquals("군위군", catalog.findByPointOffline(36.2428, 128.5728)?.cityName)
         assertNull(catalog.findByPointOffline(35.6762, 139.6503)) // 도쿄(해외)
+    }
+
+    @Test
+    fun resolvesIslandsAndMountainsSeparatelyFromCities() {
+        val muuui = catalog.findByPointOffline(37.3860, 126.4160) // 인천 무의도 하나개해수욕장
+        assertEquals("무의도", muuui?.cityName)
+        assertEquals(RegionCategory.ISLAND, muuui?.category)
+
+        val udo = catalog.findByPointOffline(33.5050, 126.9530) // 제주 우도
+        assertEquals("우도", udo?.cityName)
+        assertEquals(RegionCategory.ISLAND, udo?.category)
+
+        val seorak = catalog.findByPointOffline(38.1194, 128.4655) // 설악산 대청봉
+        assertEquals("설악산", seorak?.cityName)
+        assertEquals(RegionCategory.MOUNTAIN, seorak?.category)
+
+        val halla = catalog.findByPointOffline(33.3617, 126.5292) // 한라산 백록담
+        assertEquals("한라산", halla?.cityName)
+        assertEquals(RegionCategory.MOUNTAIN, halla?.category)
+
+        val bukhan = catalog.findByPointOffline(37.6587, 126.9779) // 북한산 백운대
+        assertEquals("북한산", bukhan?.cityName)
+        assertEquals(RegionCategory.MOUNTAIN, bukhan?.category)
+
+        val muuuiAddr = catalog.resolveFromAddressStrings(
+            adminArea = "인천광역시",
+            locality = "중구",
+            thoroughfare = "무의동",
+        )
+        assertEquals("무의도", muuuiAddr?.cityName)
     }
 
     @Test

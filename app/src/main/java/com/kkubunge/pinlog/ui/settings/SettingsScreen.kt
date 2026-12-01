@@ -54,6 +54,7 @@ import com.kkubunge.pinlog.BuildConfig
 import com.kkubunge.pinlog.data.KoreaMapCatalog
 import com.kkubunge.pinlog.model.AppThemeMode
 import com.kkubunge.pinlog.model.PinLogSettings
+import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.ui.components.UpdateCenterCard
 import com.kkubunge.pinlog.update.RemoteVersionInfo
@@ -110,10 +111,19 @@ fun SettingsScreen(
     val visitedCount = summaries.size
     val totalProgress = if (totalRegions > 0) visitedCount.toFloat() / totalRegions.toFloat() else 0f
 
+    val visitedByCategory = remember(summaries, catalog) {
+        val visitedSet = summaries.map { it.region.id }.toSet()
+        RegionCategory.entries.map { cat ->
+            val allInCat = catalog.regions.filter { it.category == cat }
+            val hit = allInCat.count { it.id in visitedSet }
+            Triple(cat.label, hit, allInCat.size)
+        }
+    }
+
     val visitedByProvince = remember(summaries, catalog) {
         val visitedSet = summaries.map { it.region.id }.toSet()
         catalog.provinces.map { prov ->
-            val allInProv = catalog.regions.filter { it.provinceCode == prov.code }
+            val allInProv = catalog.regions.filter { it.provinceCode == prov.code && it.category == RegionCategory.SI_GUN }
             val hit = allInProv.count { it.id in visitedSet }
             Triple(prov.shortName, hit, allInProv.size)
         }.filter { it.third > 0 }
@@ -172,7 +182,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "대한민국 시·군 정복 현황",
+                        text = "대한민국 시·군·섬·산 정복 현황",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -181,7 +191,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "$visitedCount / $totalRegions 시·군 방문 (${(totalProgress * 100).toInt()}%)",
+                            text = "$visitedCount / $totalRegions 곳 방문 (${(totalProgress * 100).toInt()}%)",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
@@ -196,6 +206,20 @@ fun SettingsScreen(
                         progress = { totalProgress },
                         modifier = Modifier.fillMaxWidth(),
                     )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        visitedByCategory.forEach { (label, hit, total) ->
+                            Text(
+                                text = "$label $hit/$total",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
 
                     HorizontalDivider()
 

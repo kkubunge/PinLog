@@ -122,7 +122,7 @@ fun RegionDetailSheet(
                             shape = RoundedCornerShape(999.dp),
                         ) {
                             Text(
-                                text = summary.region.provinceName,
+                                text = "${summary.region.category.label} · ${summary.region.provinceName}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
