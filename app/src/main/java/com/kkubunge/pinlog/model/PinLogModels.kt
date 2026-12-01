@@ -26,7 +26,8 @@ data class TravelLog(
     val provinceName: String,
     val cityName: String,
     val placeTitle: String = "",
-    val visitDate: String, // YYYY-MM-DD
+    val visitDate: String, // 시작일 YYYY-MM-DD
+    val endDate: String = "", // 종료일 YYYY-MM-DD (비어있으면 미디어 촬영일 또는 visitDate 기준)
     val note: String = "",
     val rating: Int = 5,
     val tags: List<String> = emptyList(),

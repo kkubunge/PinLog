@@ -1,6 +1,7 @@
 package com.kkubunge.pinlog
 
 import com.kkubunge.pinlog.location.MediaMetadataExtractor
+import com.kkubunge.pinlog.util.TripDurationUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -34,5 +35,14 @@ class MediaMetadataExtractorTest {
         val videoMs = MediaMetadataExtractor.parseVideoDateMillis("20251003T013000.000Z")
         assertNotNull(videoMs)
         assertEquals("2025-10-03", MediaMetadataExtractor.formatEpochToDateString(videoMs!!))
+    }
+
+    @Test
+    fun formatsTripDurationCorrectly() {
+        assertEquals("당일치기", TripDurationUtils.formatDurationLabel("2025-08-15", "2025-08-15"))
+        assertEquals("1박 2일", TripDurationUtils.formatDurationLabel("2025-08-15", "2025-08-16"))
+        assertEquals("2박 3일", TripDurationUtils.formatDurationLabel("2025-08-15", "2025-08-17"))
+        assertEquals("3박 4일", TripDurationUtils.formatDurationLabel("2025-08-30", "2025-09-02"))
+        assertEquals("당일치기", TripDurationUtils.formatDurationLabel("2025-08-15", "2025-08-10"))
     }
 }

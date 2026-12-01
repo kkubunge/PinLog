@@ -65,6 +65,7 @@ import com.kkubunge.pinlog.model.MediaType
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.model.TravelLog
 import com.kkubunge.pinlog.ui.theme.CoralPin
+import com.kkubunge.pinlog.util.TripDurationUtils
 import java.io.File
 import java.util.Locale
 
@@ -284,9 +285,17 @@ private fun TravelLogDetailCard(
                 }
             }
 
+            val (startDate, endDate) = remember(log) { TripDurationUtils.resolveLogDateRange(log) }
+            val dateRangeText = remember(startDate, endDate) {
+                TripDurationUtils.formatDateRangeText(startDate, endDate)
+            }
+            val durationLabel = remember(startDate, endDate) {
+                TripDurationUtils.formatDurationLabel(startDate, endDate)
+            }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -299,9 +308,22 @@ private fun TravelLogDetailCard(
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = log.visitDate,
+                        text = dateRangeText,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Text(
+                        text = durationLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }
 

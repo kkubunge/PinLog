@@ -48,6 +48,7 @@ import coil.decode.VideoFrameDecoder
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.model.TravelLog
 import com.kkubunge.pinlog.ui.theme.CoralPin
+import com.kkubunge.pinlog.util.TripDurationUtils
 import java.io.File
 
 private enum class ArchiveMode(val label: String) {
@@ -341,10 +342,15 @@ private fun TimelineLogCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val (startDate, endDate) = remember(log) { TripDurationUtils.resolveLogDateRange(log) }
+                val dateText = TripDurationUtils.formatDateRangeText(startDate, endDate)
+                val durationText = TripDurationUtils.formatDurationLabel(startDate, endDate)
                 Text(
-                    text = "${log.provinceName} ${log.cityName} · ${log.visitDate}",
+                    text = "${log.provinceName} ${log.cityName} · $dateText ($durationText)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (log.note.isNotBlank()) {
                     Text(

@@ -84,6 +84,7 @@ import com.kkubunge.pinlog.model.KoreaRegion
 import com.kkubunge.pinlog.model.MediaItem
 import com.kkubunge.pinlog.model.MediaType
 import com.kkubunge.pinlog.model.TravelLog
+import com.kkubunge.pinlog.util.TripDurationUtils
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
@@ -122,9 +123,18 @@ fun LogEditorSheet(
         )
     }
     var placeTitle by remember { mutableStateOf(initialLog?.placeTitle.orEmpty()) }
+    val initialDateRange = remember(initialLog) {
+        initialLog?.let { TripDurationUtils.resolveLogDateRange(it) }
+    }
     var visitDate by remember {
         mutableStateOf(
-            initialLog?.visitDate ?: MediaMetadataExtractor.formatEpochToDateString(System.currentTimeMillis()),
+            initialDateRange?.first
+                ?: MediaMetadataExtractor.formatEpochToDateString(System.currentTimeMillis()),
+        )
+    }
+    var endDate by remember {
+        mutableStateOf(
+            initialDateRange?.second ?: visitDate,
         )
     }
     var rating by remember { mutableIntStateOf(initialLog?.rating ?: 5) }
@@ -163,12 +173,14 @@ fun LogEditorSheet(
             }
 
             if (newlyAdded.isNotEmpty()) {
-                mediaItems = mediaItems + newlyAdded
+                val combinedMedia = mediaItems + newlyAdded
+                mediaItems = combinedMedia
                 val firstWithGps = newlyAdded.firstOrNull { it.latitude != null && it.longitude != null }
-                val firstWithDate = newlyAdded.firstOrNull { it.takenAtMillis != null }
 
-                if (firstWithDate?.takenAtMillis != null && initialLog == null) {
-                    visitDate = MediaMetadataExtractor.formatEpochToDateString(firstWithDate.takenAtMillis)
+                // 첨부된 사진·동영상 전체의 촬영 날짜 범위를 기준으로 시작일·종료일(1박 2일 등) 자동 산출
+                TripDurationUtils.extractDateRangeFromMedia(combinedMedia)?.let { (minD, maxD) ->
+                    visitDate = minD
+                    endDate = maxD
                 }
 
                 if (firstWithGps != null && firstWithGps.latitude != null && firstWithGps.longitude != null) {
@@ -467,7 +479,7 @@ fun LogEditorSheet(
                 }
             }
 
-            // 3. 세부 장소명 & 방문 날짜
+            // 3. 세부 장소명 & 방문 기간 (사진 날짜 기준 자동 계산: 당일치기 / N박 M일)
             OutlinedTextField(
                 value = placeTitle,
                 onValueChange = { placeTitle = it },
@@ -476,13 +488,54 @@ fun LogEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            OutlinedTextField(
-                value = visitDate,
-                onValueChange = { visitDate = it },
-                label = { Text("방문 날짜 (YYYY-MM-DD)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val durationLabel = TripDurationUtils.formatDurationLabel(visitDate, endDate)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "방문 날짜",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = durationLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = visitDate,
+                        onValueChange = { next ->
+                            visitDate = next
+                            if (endDate.isBlank() || endDate < next) {
+                                endDate = next
+                            }
+                        },
+                        label = { Text("시작일") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = endDate,
+                        onValueChange = { endDate = it },
+                        label = { Text("종료일") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
 
             // 4. 별점
             Row(
@@ -550,6 +603,9 @@ fun LogEditorSheet(
                     val cleanDate = visitDate.trim().ifBlank {
                         MediaMetadataExtractor.formatEpochToDateString(now)
                     }
+                    val cleanEndDate = endDate.trim().ifBlank { cleanDate }.let {
+                        if (it >= cleanDate) it else cleanDate
+                    }
                     val log = TravelLog(
                         id = initialLog?.id ?: UUID.randomUUID().toString(),
                         regionId = region.id,
@@ -557,6 +613,7 @@ fun LogEditorSheet(
                         cityName = region.cityName,
                         placeTitle = placeTitle.trim(),
                         visitDate = cleanDate,
+                        endDate = cleanEndDate,
                         note = note.trim(),
                         rating = rating,
                         tags = selectedTags.toList(),
