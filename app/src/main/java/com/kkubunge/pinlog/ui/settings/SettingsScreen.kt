@@ -1,8 +1,10 @@
 package com.kkubunge.pinlog.ui.settings
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,23 +19,30 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.kkubunge.pinlog.BuildConfig
 import com.kkubunge.pinlog.data.KoreaMapCatalog
 import com.kkubunge.pinlog.model.AppThemeMode
 import com.kkubunge.pinlog.model.PinLogSettings
@@ -74,6 +84,11 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var backupNotice by remember { mutableStateOf<String?>(null) }
+    var showUpdateCategory by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler(enabled = showUpdateCategory) {
+        showUpdateCategory = false
+    }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -104,25 +119,49 @@ fun SettingsScreen(
         }.filter { it.third > 0 }
     }
 
+    if (showUpdateCategory) {
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = modifier.fillMaxSize(),
+        ) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(onClick = { showUpdateCategory = false }) {
+                        Icon(imageVector = Icons.Default.ChevronLeft, contentDescription = "설정으로 돌아가기")
+                    }
+                    Text(
+                        text = "업데이트",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+            item {
+                UpdateCenterCard(
+                    updateState = updateState,
+                    autoCheckOnLaunch = settings.autoCheckUpdateOnLaunch,
+                    onCheckUpdate = onCheckUpdate,
+                    onStartUpdate = onStartUpdate,
+                    onRetryInstall = onRetryInstall,
+                    onOpenPermissionSettings = onOpenPermissionSettings,
+                    onToggleAutoCheck = onToggleAutoCheckUpdate,
+                )
+            }
+            item { Spacer(modifier = Modifier.height(72.dp)) }
+        }
+        return
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxSize(),
     ) {
-        // 1. 인앱 업데이터 카드
-        item {
-            UpdateCenterCard(
-                updateState = updateState,
-                autoCheckOnLaunch = settings.autoCheckUpdateOnLaunch,
-                onCheckUpdate = onCheckUpdate,
-                onStartUpdate = onStartUpdate,
-                onRetryInstall = onRetryInstall,
-                onOpenPermissionSettings = onOpenPermissionSettings,
-                onToggleAutoCheck = onToggleAutoCheckUpdate,
-            )
-        }
-
-        // 2. 전국 시·군 정복 통계 카드
+        // 1. 전국 시·군 정복 통계 카드
         item {
             ElevatedCard(
                 shape = RoundedCornerShape(18.dp),
@@ -355,6 +394,80 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
+                }
+            }
+        }
+
+        // 4. 업데이트 카테고리 진입 항목
+        item {
+            val statusBadge = when (updateState) {
+                is UpdateUiState.UpdateAvailable -> "새 버전 v${updateState.info.versionName}"
+                is UpdateUiState.Downloading -> "다운로드 ${(updateState.progressFraction * 100).toInt()}%"
+                is UpdateUiState.NeedsInstallPermission -> "설치 권한 필요"
+                is UpdateUiState.ReadyToInstall -> "설치 준비됨"
+                is UpdateUiState.Checking -> "확인 중..."
+                else -> "v${BuildConfig.VERSION_NAME}"
+            }
+            val highlightBadge = updateState is UpdateUiState.UpdateAvailable ||
+                updateState is UpdateUiState.Downloading ||
+                updateState is UpdateUiState.NeedsInstallPermission ||
+                updateState is UpdateUiState.ReadyToInstall
+
+            OutlinedCard(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showUpdateCategory = true },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "업데이트",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "최신 버전 확인 · 원터치 인앱 업데이트",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Surface(
+                        color = if (highlightBadge) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = statusBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (highlightBadge) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "열기",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
