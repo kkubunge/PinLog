@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 지도 배경 카드 -->
+    <path
+        android:fillColor="#F4EFE6"
+        android:pathData="M24,30 L44,24 L64,30 L84,24 L84,78 L64,84 L44,78 L24,84 Z" />
+    <!-- 지도 접힘선 -->
+    <path
+        android:fillColor="#E3D9C6"
+        android:pathData="M44,24 L64,30 L64,84 L44,78 Z" />
+    <!-- 여행 경로 점선 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M32,68 Q46,56 54,60 T75,44"
+        android:strokeColor="#2A9D8F"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+    <!-- 지도 핀 본체 -->
+    <path
+        android:fillColor="#E76F51"
+        android:pathData="M54,23 C43.5,23 35,31.4 35,41.8 C35,55.2 54,73 54,73 C54,73 73,55.2 73,41.8 C73,31.4 64.5,23 54,23 Z" />
+    <!-- 핀 내부 원 -->
+    <path
+        android:fillColor="#FFFDF9"
+        android:pathData="M54,34 A7.8,7.8 0 1,0 54,49.6 A7.8,7.8 0 1,0 54,34 Z" />
+</vector>

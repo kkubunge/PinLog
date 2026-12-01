@@ -1,0 +1,94 @@
+package com.kkubunge.pinlog.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class MediaType {
+    IMAGE,
+    VIDEO,
+}
+
+@Serializable
+data class MediaItem(
+    val id: String,
+    val localFileName: String,
+    val mediaType: MediaType,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val takenAtMillis: Long? = null,
+    val durationMs: Long? = null,
+)
+
+@Serializable
+data class TravelLog(
+    val id: String,
+    val regionId: String,
+    val provinceName: String,
+    val cityName: String,
+    val placeTitle: String = "",
+    val visitDate: String, // YYYY-MM-DD
+    val note: String = "",
+    val rating: Int = 5,
+    val tags: List<String> = emptyList(),
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val mediaItems: List<MediaItem> = emptyList(),
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long,
+)
+
+@Serializable
+data class PinLogSettings(
+    val autoCheckUpdateOnLaunch: Boolean = true,
+    val skippedUpdateVersionCode: Int = 0,
+    val mapColorVisitedRegions: Boolean = true,
+    val showPinLabels: Boolean = true,
+)
+
+@Serializable
+data class PinLogDatabase(
+    val version: Int = 1,
+    val logs: List<TravelLog> = emptyList(),
+    val settings: PinLogSettings = PinLogSettings(),
+)
+
+data class LatLngPoint(
+    val lat: Double,
+    val lng: Double,
+)
+
+data class KoreaProvince(
+    val code: String,
+    val name: String,
+    val shortName: String,
+    val centerLat: Double,
+    val centerLng: Double,
+    val polygons: List<List<LatLngPoint>>,
+)
+
+data class KoreaRegion(
+    val id: String,
+    val provinceCode: String,
+    val provinceName: String,
+    val provinceShort: String,
+    val cityName: String,
+    val shortLabel: String,
+    val displayName: String,
+    val centerLat: Double,
+    val centerLng: Double,
+    val aliases: List<String>,
+    val polygons: List<List<LatLngPoint>>,
+)
+
+/**
+ * 지도 위에 하나의 Pin으로 합쳐져 표시되는 시/군 단위 집계 모델.
+ */
+data class RegionSummary(
+    val region: KoreaRegion,
+    val logs: List<TravelLog>,
+    val visitCount: Int,
+    val mediaCount: Int,
+    val latestVisitDate: String,
+    val firstVisitDate: String,
+    val coverMediaFileName: String?,
+)

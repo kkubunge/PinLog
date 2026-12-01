@@ -1,0 +1,311 @@
+package com.kkubunge.pinlog.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.kkubunge.pinlog.data.PinLogRepository
+import com.kkubunge.pinlog.model.KoreaRegion
+import com.kkubunge.pinlog.model.MediaItem
+import com.kkubunge.pinlog.model.TravelLog
+import com.kkubunge.pinlog.ui.archive.ArchiveScreen
+import com.kkubunge.pinlog.ui.components.KoreaIllustratedMap
+import com.kkubunge.pinlog.ui.components.MediaViewerDialog
+import com.kkubunge.pinlog.ui.components.UpdateBannerCard
+import com.kkubunge.pinlog.ui.detail.RegionDetailSheet
+import com.kkubunge.pinlog.ui.editor.LogEditorSheet
+import com.kkubunge.pinlog.ui.settings.SettingsScreen
+import com.kkubunge.pinlog.ui.theme.CoralPin
+import com.kkubunge.pinlog.ui.theme.PinLogTheme
+import com.kkubunge.pinlog.update.AppUpdater
+
+private enum class PinLogTab(val label: String, val icon: ImageVector) {
+    MAP("지도", Icons.Default.Map),
+    ARCHIVE("아카이브", Icons.Default.CollectionsBookmark),
+    SETTINGS("설정", Icons.Default.Settings),
+}
+
+@Composable
+fun PinLogApp(
+    repository: PinLogRepository,
+    updater: AppUpdater,
+) {
+    val context = LocalContext.current
+    val db by repository.database.collectAsState()
+    val summaries by repository.regionSummaries.collectAsState()
+    val updateState by updater.state.collectAsState()
+
+    var currentTab by remember { mutableStateOf(PinLogTab.MAP) }
+    var activeRegionId by remember { mutableStateOf<String?>(null) }
+    var editorVisible by remember { mutableStateOf(false) }
+    var editingLog by remember { mutableStateOf<TravelLog?>(null) }
+    var editorPreselectedRegion by remember { mutableStateOf<KoreaRegion?>(null) }
+    var viewingMedia by remember { mutableStateOf<Pair<MediaItem, TravelLog>?>(null) }
+
+    val activeSummary = remember(summaries, activeRegionId) {
+        activeRegionId?.let { id -> summaries.firstOrNull { it.region.id == id } }
+    }
+
+    PinLogTheme {
+        Scaffold(
+            topBar = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .statusBarsPadding(),
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Explore,
+                                    contentDescription = null,
+                                    tint = CoralPin,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = "PinLog",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                    Text(
+                                        text = "대한민국 여행 발자국 지도",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = "${summaries.size}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "/ ${repository.catalog.regions.size} 시·군 · ${db.logs.size}건",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    UpdateBannerCard(
+                        updateState = updateState,
+                        skippedVersionCode = db.settings.skippedUpdateVersionCode,
+                        onStartUpdate = { updater.startDownloadAndInstall(it) },
+                        onRetryInstall = { info, path -> updater.triggerInstallAgain(info, path) },
+                        onOpenPermissionSettings = { updater.openUnknownSourcesSettings(context) },
+                        onSkipVersion = { code ->
+                            repository.updateSettings { it.copy(skippedUpdateVersionCode = code) }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            },
+            bottomBar = {
+                NavigationBar {
+                    PinLogTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = currentTab == tab,
+                            onClick = { currentTab = tab },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) },
+                        )
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (currentTab != PinLogTab.SETTINGS) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            editingLog = null
+                            editorPreselectedRegion = null
+                            editorVisible = true
+                        },
+                        containerColor = CoralPin,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        text = { Text("여행 기록", fontWeight = FontWeight.Bold) },
+                    )
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                when (currentTab) {
+                    PinLogTab.MAP -> {
+                        KoreaIllustratedMap(
+                            provinces = repository.catalog.provinces,
+                            summaries = summaries,
+                            selectedRegionId = activeRegionId,
+                            colorVisitedRegions = db.settings.mapColorVisitedRegions,
+                            showPinLabels = db.settings.showPinLabels,
+                            onPinClick = { summary -> activeRegionId = summary.region.id },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    PinLogTab.ARCHIVE -> {
+                        ArchiveScreen(
+                            summaries = summaries,
+                            logs = db.logs,
+                            resolveMediaFile = repository::getMediaFile,
+                            onRegionClick = { summary -> activeRegionId = summary.region.id },
+                            onLogClick = { log -> activeRegionId = log.regionId },
+                        )
+                    }
+
+                    PinLogTab.SETTINGS -> {
+                        SettingsScreen(
+                            catalog = repository.catalog,
+                            summaries = summaries,
+                            totalLogs = db.logs.size,
+                            settings = db.settings,
+                            updateState = updateState,
+                            onToggleColorVisited = { enabled ->
+                                repository.updateSettings { it.copy(mapColorVisitedRegions = enabled) }
+                            },
+                            onTogglePinLabels = { enabled ->
+                                repository.updateSettings { it.copy(showPinLabels = enabled) }
+                            },
+                            onExportBackupJson = repository::exportBackupJson,
+                            onImportBackupJson = repository::importBackupJson,
+                            onCheckUpdate = { updater.checkForUpdate(silentIfUpToDate = false) },
+                            onStartUpdate = { updater.startDownloadAndInstall(it) },
+                            onRetryInstall = { info, path -> updater.triggerInstallAgain(info, path) },
+                            onOpenPermissionSettings = { updater.openUnknownSourcesSettings(context) },
+                            onToggleAutoCheckUpdate = { enabled ->
+                                repository.updateSettings { it.copy(autoCheckUpdateOnLaunch = enabled) }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 핀 클릭 시 시/군 상세 시트
+    activeSummary?.let { summary ->
+        RegionDetailSheet(
+            summary = summary,
+            resolveMediaFile = repository::getMediaFile,
+            onDismiss = { activeRegionId = null },
+            onAddLogInRegion = { targetSummary ->
+                editingLog = null
+                editorPreselectedRegion = targetSummary.region
+                editorVisible = true
+            },
+            onEditLog = { log ->
+                editingLog = log
+                editorPreselectedRegion = null
+                editorVisible = true
+            },
+            onDeleteLog = { logId ->
+                repository.deleteLog(logId)
+            },
+            onOpenMedia = { item, log ->
+                viewingMedia = item to log
+            },
+        )
+    }
+
+    // 새 기록 추가 / 기존 기록 수정 시트
+    if (editorVisible) {
+        LogEditorSheet(
+            catalog = repository.catalog,
+            initialLog = editingLog,
+            preselectedRegion = editorPreselectedRegion,
+            copyMedia = { uri -> repository.copyMediaToInternal(uri) },
+            resolveMediaFile = repository::getMediaFile,
+            onDismiss = {
+                editorVisible = false
+                editingLog = null
+                editorPreselectedRegion = null
+            },
+            onSave = { savedLog ->
+                repository.upsertLog(savedLog)
+                activeRegionId = savedLog.regionId
+                editorVisible = false
+                editingLog = null
+                editorPreselectedRegion = null
+            },
+        )
+    }
+
+    // 전체 화면 사진/동영상 뷰어
+    viewingMedia?.let { (mediaItem, parentLog) ->
+        MediaViewerDialog(
+            mediaItem = mediaItem,
+            mediaFile = repository.getMediaFile(mediaItem.localFileName),
+            title = parentLog.placeTitle.ifBlank { "${parentLog.cityName} · ${parentLog.visitDate}" },
+            onDismiss = { viewingMedia = null },
+        )
+    }
+}

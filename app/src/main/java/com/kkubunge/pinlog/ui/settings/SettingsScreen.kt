@@ -1,0 +1,324 @@
+package com.kkubunge.pinlog.ui.settings
+
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.kkubunge.pinlog.data.KoreaMapCatalog
+import com.kkubunge.pinlog.model.PinLogSettings
+import com.kkubunge.pinlog.model.RegionSummary
+import com.kkubunge.pinlog.ui.components.UpdateCenterCard
+import com.kkubunge.pinlog.update.RemoteVersionInfo
+import com.kkubunge.pinlog.update.UpdateUiState
+import java.io.File
+
+/**
+ * 전국 시·군 정복 현황, 지도 표시 설정, 백업/복원 및 인앱 업데이터 화면.
+ */
+@Composable
+fun SettingsScreen(
+    catalog: KoreaMapCatalog,
+    summaries: List<RegionSummary>,
+    totalLogs: Int,
+    settings: PinLogSettings,
+    updateState: UpdateUiState,
+    onToggleColorVisited: (Boolean) -> Unit,
+    onTogglePinLabels: (Boolean) -> Unit,
+    onExportBackupJson: () -> String,
+    onImportBackupJson: (String) -> Result<Int>,
+    onCheckUpdate: () -> Unit,
+    onStartUpdate: (RemoteVersionInfo) -> Unit,
+    onRetryInstall: (RemoteVersionInfo, String) -> Unit,
+    onOpenPermissionSettings: () -> Unit,
+    onToggleAutoCheckUpdate: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var backupNotice by remember { mutableStateOf<String?>(null) }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
+        }.onSuccess { text ->
+            onImportBackupJson(text).fold(
+                onSuccess = { count -> backupNotice = "백업에서 여행 기록 ${count}건을 가져왔습니다." },
+                onFailure = { err -> backupNotice = "가져오기 실패: ${err.message}" },
+            )
+        }.onFailure { err ->
+            backupNotice = "파일을 읽지 못했습니다: ${err.message}"
+        }
+    }
+
+    val totalRegions = catalog.regions.size
+    val visitedCount = summaries.size
+    val totalProgress = if (totalRegions > 0) visitedCount.toFloat() / totalRegions.toFloat() else 0f
+
+    val visitedByProvince = remember(summaries, catalog) {
+        val visitedSet = summaries.map { it.region.id }.toSet()
+        catalog.provinces.map { prov ->
+            val allInProv = catalog.regions.filter { it.provinceCode == prov.code }
+            val hit = allInProv.count { it.id in visitedSet }
+            Triple(prov.shortName, hit, allInProv.size)
+        }.filter { it.third > 0 }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier.fillMaxSize(),
+    ) {
+        // 1. 인앱 업데이터 카드
+        item {
+            UpdateCenterCard(
+                updateState = updateState,
+                autoCheckOnLaunch = settings.autoCheckUpdateOnLaunch,
+                onCheckUpdate = onCheckUpdate,
+                onStartUpdate = onStartUpdate,
+                onRetryInstall = onRetryInstall,
+                onOpenPermissionSettings = onOpenPermissionSettings,
+                onToggleAutoCheck = onToggleAutoCheckUpdate,
+            )
+        }
+
+        // 2. 전국 시·군 정복 통계 카드
+        item {
+            ElevatedCard(
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "대한민국 시·군 정복 현황",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "$visitedCount / $totalRegions 시·군 방문 (${(totalProgress * 100).toInt()}%)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "총 기록 ${totalLogs}건",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { totalProgress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    HorizontalDivider()
+
+                    visitedByProvince.forEach { (shortName, hit, total) ->
+                        val ratio = if (total > 0) hit.toFloat() / total.toFloat() else 0f
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = shortName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.width(34.dp),
+                            )
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(7.dp),
+                            )
+                            Text(
+                                text = "$hit/$total",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(42.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. 지도 표시 설정
+        item {
+            ElevatedCard(
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "지도 스타일 설정",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "다녀온 시·군 영역 색칠하기",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "핀이 찍힌 시·군의 행정구역을 지도 위에 민트색으로 채워줍니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.mapColorVisitedRegions,
+                            onCheckedChange = onToggleColorVisited,
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "지도 핀 아래 시·군 이름 표시",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "끄면 확대했을 때만 시·군 이름 라벨이 나타납니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.showPinLabels,
+                            onCheckedChange = onTogglePinLabels,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. 데이터 백업/복원
+        item {
+            ElevatedCard(
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "여행 기록 백업 및 복원",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "저장된 시·군 여행 기록(JSON)을 파일로 공유하거나 복원할 수 있습니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                    val file = File(dir, "PinLog-backup.json")
+                                    file.writeText(onExportBackupJson(), Charsets.UTF_8)
+                                    val uri = FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        file,
+                                    )
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/json"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "PinLog 백업 내보내기"))
+                                }.onFailure { err ->
+                                    backupNotice = "내보내기 실패: ${err.message}"
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Upload, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("백업 내보내기")
+                        }
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("백업 가져오기")
+                        }
+                    }
+                    backupNotice?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(72.dp)) }
+    }
+}

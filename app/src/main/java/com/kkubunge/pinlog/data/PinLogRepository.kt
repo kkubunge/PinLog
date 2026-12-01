@@ -1,0 +1,200 @@
+package com.kkubunge.pinlog.data
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.kkubunge.pinlog.location.MediaMetadataExtractor
+import com.kkubunge.pinlog.model.MediaItem
+import com.kkubunge.pinlog.model.MediaType
+import com.kkubunge.pinlog.model.PinLogDatabase
+import com.kkubunge.pinlog.model.PinLogSettings
+import com.kkubunge.pinlog.model.RegionSummary
+import com.kkubunge.pinlog.model.TravelLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+/**
+ * 여행 기록 JSON 데이터베이스와 내부 미디어 파일(사진/동영상)을 영속 관리하는 저장소.
+ */
+class PinLogRepository(
+    private val appContext: Context,
+    val catalog: KoreaMapCatalog = KoreaMapCatalog.getInstance(appContext),
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        prettyPrint = true
+        encodeDefaults = true
+    }
+
+    private val dbFile: File = File(appContext.filesDir, "pinlog_data.json")
+    val mediaDir: File = File(appContext.filesDir, "media").apply { mkdirs() }
+
+    private val _database = MutableStateFlow(loadDatabase())
+    val database: StateFlow<PinLogDatabase> = _database.asStateFlow()
+
+    private val _regionSummaries = MutableStateFlow(buildSummaries(_database.value.logs))
+    val regionSummaries: StateFlow<List<RegionSummary>> = _regionSummaries.asStateFlow()
+
+    private fun loadDatabase(): PinLogDatabase {
+        if (!dbFile.exists()) return PinLogDatabase()
+        return runCatching {
+            val raw = dbFile.readText(Charsets.UTF_8)
+            json.decodeFromString<PinLogDatabase>(raw)
+        }.getOrDefault(PinLogDatabase())
+    }
+
+    @Synchronized
+    private fun saveDatabase(updated: PinLogDatabase) {
+        _database.value = updated
+        _regionSummaries.value = buildSummaries(updated.logs)
+        runCatching {
+            val tmp = File(appContext.filesDir, "pinlog_data.json.tmp")
+            tmp.writeText(json.encodeToString(updated), Charsets.UTF_8)
+            if (!tmp.renameTo(dbFile)) {
+                tmp.copyTo(dbFile, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    /**
+     * 한 시/군에 여러 여행 기록이 있어도 시/군 단위로 합쳐서 1개의 RegionSummary로 집계한다.
+     */
+    fun buildSummaries(logs: List<TravelLog>): List<RegionSummary> {
+        return logs
+            .groupBy { it.regionId }
+            .mapNotNull { (regionId, regionLogs) ->
+                val region = catalog.findById(regionId) ?: return@mapNotNull null
+                val sorted = regionLogs.sortedWith(
+                    compareByDescending<TravelLog> { it.visitDate }.thenByDescending { it.createdAtMillis },
+                )
+                val cover = sorted.firstNotNullOfOrNull { log ->
+                    log.mediaItems.firstOrNull { it.mediaType == MediaType.IMAGE }?.localFileName
+                        ?: log.mediaItems.firstOrNull()?.localFileName
+                }
+                RegionSummary(
+                    region = region,
+                    logs = sorted,
+                    visitCount = sorted.size,
+                    mediaCount = sorted.sumOf { it.mediaItems.size },
+                    latestVisitDate = sorted.maxOf { it.visitDate },
+                    firstVisitDate = sorted.minOf { it.visitDate },
+                    coverMediaFileName = cover,
+                )
+            }
+            .sortedByDescending { it.latestVisitDate }
+    }
+
+    fun getMediaFile(fileName: String): File = File(mediaDir, fileName)
+
+    suspend fun copyMediaToInternal(uri: Uri, hintType: MediaType? = null): MediaItem? =
+        withContext(Dispatchers.IO) {
+            val meta = MediaMetadataExtractor.extract(appContext, uri, hintType)
+            val ext = resolveExtension(uri, meta.mediaType)
+            val id = UUID.randomUUID().toString()
+            val fileName = "pin_${System.currentTimeMillis()}_${id.take(8)}.$ext"
+            val destFile = File(mediaDir, fileName)
+
+            val copied = runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output, bufferSize = 32 * 1024)
+                    }
+                }
+                destFile.exists() && destFile.length() > 0L
+            }.getOrDefault(false)
+
+            if (!copied) {
+                destFile.delete()
+                return@withContext null
+            }
+
+            MediaItem(
+                id = id,
+                localFileName = fileName,
+                mediaType = meta.mediaType,
+                latitude = meta.latitude,
+                longitude = meta.longitude,
+                takenAtMillis = meta.takenAtMillis,
+                durationMs = meta.durationMs,
+            )
+        }
+
+    private fun resolveExtension(uri: Uri, type: MediaType): String {
+        val mime = runCatching { appContext.contentResolver.getType(uri) }.getOrNull().orEmpty().lowercase()
+        return when {
+            mime == "image/png" -> "png"
+            mime == "image/webp" -> "webp"
+            mime == "image/heic" || mime == "image/heif" -> "heic"
+            mime == "video/mp4" -> "mp4"
+            mime == "video/quicktime" -> "mov"
+            mime == "video/webm" -> "webm"
+            type == MediaType.VIDEO -> "mp4"
+            else -> {
+                val displayName = queryDisplayName(uri).lowercase()
+                displayName.substringAfterLast('.', "").takeIf { it.length in 2..4 } ?: "jpg"
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        return runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0).orEmpty() else ""
+            }.orEmpty()
+        }.getOrDefault("")
+    }
+
+    fun upsertLog(log: TravelLog) {
+        val current = _database.value
+        val existingIdx = current.logs.indexOfFirst { it.id == log.id }
+        val newLogs = if (existingIdx >= 0) {
+            current.logs.toMutableList().apply { set(existingIdx, log) }
+        } else {
+            listOf(log) + current.logs
+        }
+        saveDatabase(current.copy(logs = newLogs))
+    }
+
+    fun deleteLog(logId: String) {
+        val current = _database.value
+        val target = current.logs.firstOrNull { it.id == logId } ?: return
+        val remaining = current.logs.filterNot { it.id == logId }
+        val stillReferencedFiles = remaining.flatMap { it.mediaItems }.map { it.localFileName }.toSet()
+        target.mediaItems.forEach { item ->
+            if (item.localFileName !in stillReferencedFiles) {
+                File(mediaDir, item.localFileName).delete()
+            }
+        }
+        saveDatabase(current.copy(logs = remaining))
+    }
+
+    fun updateSettings(transform: (PinLogSettings) -> PinLogSettings) {
+        val current = _database.value
+        saveDatabase(current.copy(settings = transform(current.settings)))
+    }
+
+    fun exportBackupJson(): String = json.encodeToString(_database.value)
+
+    fun importBackupJson(rawJson: String): Result<Int> = runCatching {
+        val imported = json.decodeFromString<PinLogDatabase>(rawJson)
+        val mergedById = _database.value.logs.associateBy { it.id }.toMutableMap()
+        var addedOrUpdated = 0
+        for (log in imported.logs) {
+            if (catalog.findById(log.regionId) != null) {
+                mergedById[log.id] = log
+                addedOrUpdated++
+            }
+        }
+        saveDatabase(_database.value.copy(logs = mergedById.values.toList()))
+        addedOrUpdated
+    }
+}

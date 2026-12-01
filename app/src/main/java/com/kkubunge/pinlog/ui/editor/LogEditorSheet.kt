@@ -1,0 +1,693 @@
+package com.kkubunge.pinlog.ui.editor
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.LocationOff
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.decode.VideoFrameDecoder
+import com.kkubunge.pinlog.data.KoreaMapCatalog
+import com.kkubunge.pinlog.location.KoreaRegionResolver
+import com.kkubunge.pinlog.location.MediaMetadataExtractor
+import com.kkubunge.pinlog.model.KoreaRegion
+import com.kkubunge.pinlog.model.MediaItem
+import com.kkubunge.pinlog.model.MediaType
+import com.kkubunge.pinlog.model.TravelLog
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
+
+private val presetTags = listOf("바다", "산", "맛집", "카페", "캠핑", "가족여행", "혼여행", "야경", "드라이브")
+
+/**
+ * 사진·동영상 업로드 시 GPS를 자동 분석하여 시/군을 작성하고 여행 기록을 저장하는 시트.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun LogEditorSheet(
+    catalog: KoreaMapCatalog,
+    initialLog: TravelLog? = null,
+    preselectedRegion: KoreaRegion? = null,
+    copyMedia: suspend (Uri) -> MediaItem?,
+    resolveMediaFile: (String) -> File,
+    onDismiss: () -> Unit,
+    onSave: (TravelLog) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val regionResolver = remember(context, catalog) { KoreaRegionResolver(context, catalog) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val mediaImageLoader = remember(context) {
+        ImageLoader.Builder(context)
+            .components { add(VideoFrameDecoder.Factory()) }
+            .build()
+    }
+
+    var selectedRegion by remember {
+        mutableStateOf(
+            initialLog?.let { catalog.findById(it.regionId) } ?: preselectedRegion,
+        )
+    }
+    var placeTitle by remember { mutableStateOf(initialLog?.placeTitle.orEmpty()) }
+    var visitDate by remember {
+        mutableStateOf(
+            initialLog?.visitDate ?: MediaMetadataExtractor.formatEpochToDateString(System.currentTimeMillis()),
+        )
+    }
+    var rating by remember { mutableIntStateOf(initialLog?.rating ?: 5) }
+    var selectedTags by remember { mutableStateOf(initialLog?.tags?.toSet() ?: emptySet()) }
+    var note by remember { mutableStateOf(initialLog?.note.orEmpty()) }
+    var mediaItems by remember { mutableStateOf(initialLog?.mediaItems ?: emptyList()) }
+    var detectedLat by remember { mutableStateOf(initialLog?.latitude) }
+    var detectedLng by remember { mutableStateOf(initialLog?.longitude) }
+
+    var isAnalyzingMedia by remember { mutableStateOf(false) }
+    var gpsStatusMessage by remember { mutableStateOf<String?>(null) }
+    var gpsFound by remember { mutableStateOf<Boolean?>(null) }
+    var showRegionPicker by remember { mutableStateOf(false) }
+
+    fun handlePickedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            isAnalyzingMedia = true
+            gpsStatusMessage = "사진·동영상의 GPS 위치 정보를 분석하고 있습니다..."
+            gpsFound = null
+
+            val newlyAdded = mutableListOf<MediaItem>()
+            for (uri in uris) {
+                val item = copyMedia(uri)
+                if (item != null) {
+                    newlyAdded.add(item)
+                }
+            }
+
+            if (newlyAdded.isNotEmpty()) {
+                mediaItems = mediaItems + newlyAdded
+                val firstWithGps = newlyAdded.firstOrNull { it.latitude != null && it.longitude != null }
+                val firstWithDate = newlyAdded.firstOrNull { it.takenAtMillis != null }
+
+                if (firstWithDate?.takenAtMillis != null && initialLog == null) {
+                    visitDate = MediaMetadataExtractor.formatEpochToDateString(firstWithDate.takenAtMillis)
+                }
+
+                if (firstWithGps != null && firstWithGps.latitude != null && firstWithGps.longitude != null) {
+                    detectedLat = firstWithGps.latitude
+                    detectedLng = firstWithGps.longitude
+                    val resolved = regionResolver.resolve(firstWithGps.latitude, firstWithGps.longitude)
+                    if (resolved.region != null) {
+                        selectedRegion = resolved.region
+                        if (placeTitle.isBlank() && resolved.suggestedPlaceTitle.isNotBlank()) {
+                            placeTitle = resolved.suggestedPlaceTitle
+                        }
+                        gpsFound = true
+                        gpsStatusMessage = "GPS 자동 인식 완료: ${resolved.region.displayName}" +
+                            if (resolved.fullAddress.isNotBlank()) "\n(${resolved.fullAddress})" else ""
+                    } else if (!resolved.isKorea) {
+                        gpsFound = false
+                        gpsStatusMessage = "대한민국 외 위치의 GPS가 감지되었습니다. 국내 시/군을 직접 선택해 주세요."
+                    } else {
+                        gpsFound = false
+                        gpsStatusMessage = "GPS 좌표에서 시/군을 확정하지 못해 직접 선택이 필요합니다."
+                    }
+                } else {
+                    gpsFound = false
+                    gpsStatusMessage = "선택한 사진·동영상에 GPS 위치 정보가 없습니다. 아래에서 시/군을 직접 선택하거나 '원본 파일 선택'을 이용해 주세요."
+                }
+            } else {
+                gpsFound = false
+                gpsStatusMessage = "미디어를 불러오지 못했습니다. 다시 시도해 주세요."
+            }
+            isAnalyzingMedia = false
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(10),
+    ) { uris ->
+        handlePickedUris(uris)
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        handlePickedUris(uris)
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+        )
+    }
+
+    fun launchGalleryWithLocationPermission() {
+        val needed = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(Manifest.permission.ACCESS_MEDIA_LOCATION)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.READ_MEDIA_IMAGES)
+                add(Manifest.permission.READ_MEDIA_VIDEO)
+            } else {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        } else {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+            )
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = if (initialLog == null) "새 여행 기록하기" else "여행 기록 수정",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "닫기")
+                }
+            }
+
+            // 1. 사진·동영상 업로드 및 GPS 자동 인식 카드
+            OutlinedCard(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "사진 · 동영상 업로드 (GPS 자동 시/군 인식)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { launchGalleryWithLocationPermission() },
+                            enabled = !isAnalyzingMedia,
+                            modifier = Modifier.weight(1.2f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AddPhotoAlternate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("갤러리에서 추가")
+                        }
+                        OutlinedButton(
+                            onClick = { documentPickerLauncher.launch(arrayOf("image/*", "video/*")) },
+                            enabled = !isAnalyzingMedia,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("원본 파일")
+                        }
+                    }
+
+                    if (isAnalyzingMedia) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = gpsStatusMessage ?: "분석 중...",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    } else if (!gpsStatusMessage.isNullOrBlank()) {
+                        Surface(
+                            color = when (gpsFound) {
+                                true -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                false -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                                null -> MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (gpsFound == true) Icons.Default.GpsFixed else Icons.Default.LocationOff,
+                                    contentDescription = null,
+                                    tint = if (gpsFound == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = gpsStatusMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+
+                    if (mediaItems.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(mediaItems, key = { it.id }) { item ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(86.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                ) {
+                                    AsyncImage(
+                                        model = resolveMediaFile(item.localFileName),
+                                        imageLoader = mediaImageLoader,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                    if (item.mediaType == MediaType.VIDEO) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(26.dp)
+                                                .background(Color.Black.copy(alpha = 0.5f), CircleShape),
+                                        )
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.65f))
+                                            .clickable {
+                                                mediaItems = mediaItems.filterNot { it.id == item.id }
+                                            },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "첨부 제거",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. 시/군 선택 (자동 채움 또는 수동 변경)
+            OutlinedCard(
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showRegionPicker = true },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                ) {
+                    Column {
+                        Text(
+                            text = "행정구역 (시 · 군)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = selectedRegion?.displayName ?: "시 또는 군을 선택해 주세요 (필수)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selectedRegion != null) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            },
+                        )
+                    }
+                    TextButton(onClick = { showRegionPicker = true }) {
+                        Text(if (selectedRegion == null) "선택" else "변경")
+                    }
+                }
+            }
+
+            // 3. 세부 장소명 & 방문 날짜
+            OutlinedTextField(
+                value = placeTitle,
+                onValueChange = { placeTitle = it },
+                label = { Text("세부 장소명 (예: 경포해변, 한옥마을)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = visitDate,
+                onValueChange = { visitDate = it },
+                label = { Text("방문 날짜 (YYYY-MM-DD)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // 4. 별점
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "여행 만족도",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row {
+                    for (star in 1..5) {
+                        IconButton(onClick = { rating = star }, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = if (star <= rating) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                contentDescription = "${star}점",
+                                tint = if (star <= rating) Color(0xFFF4A261) else MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. 태그 칩
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "여행 테마 태그",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    presetTags.forEach { tag ->
+                        val selected = tag in selectedTags
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                selectedTags = if (selected) selectedTags - tag else selectedTags + tag
+                            },
+                            label = { Text("#$tag") },
+                        )
+                    }
+                }
+            }
+
+            // 6. 메모
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                label = { Text("여행 기록 메모") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // 7. 저장 버튼
+            Button(
+                onClick = {
+                    val region = selectedRegion ?: return@Button
+                    val now = System.currentTimeMillis()
+                    val cleanDate = visitDate.trim().ifBlank {
+                        MediaMetadataExtractor.formatEpochToDateString(now)
+                    }
+                    val log = TravelLog(
+                        id = initialLog?.id ?: UUID.randomUUID().toString(),
+                        regionId = region.id,
+                        provinceName = region.provinceName,
+                        cityName = region.cityName,
+                        placeTitle = placeTitle.trim(),
+                        visitDate = cleanDate,
+                        note = note.trim(),
+                        rating = rating,
+                        tags = selectedTags.toList(),
+                        latitude = detectedLat ?: region.centerLat,
+                        longitude = detectedLng ?: region.centerLng,
+                        mediaItems = mediaItems,
+                        createdAtMillis = initialLog?.createdAtMillis ?: now,
+                        updatedAtMillis = now,
+                    )
+                    onSave(log)
+                },
+                enabled = selectedRegion != null && !isAnalyzingMedia,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (selectedRegion != null) {
+                        "${selectedRegion!!.shortLabel} 핀에 저장하기"
+                    } else {
+                        "시·군을 먼저 선택해 주세요"
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+
+    if (showRegionPicker) {
+        RegionPickerDialog(
+            catalog = catalog,
+            selectedRegionId = selectedRegion?.id,
+            onSelect = { region ->
+                selectedRegion = region
+                showRegionPicker = false
+            },
+            onDismiss = { showRegionPicker = false },
+        )
+    }
+}
+
+@Composable
+private fun RegionPickerDialog(
+    catalog: KoreaMapCatalog,
+    selectedRegionId: String?,
+    onSelect: (KoreaRegion) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var selectedProvinceShort by remember { mutableStateOf("전체") }
+    val provinceTabs = remember(catalog) {
+        listOf("전체") + catalog.provinces.map { it.shortName }
+    }
+
+    val filtered = remember(query, selectedProvinceShort, catalog) {
+        val base = catalog.searchRegions(query)
+        if (selectedProvinceShort == "전체") {
+            base
+        } else {
+            base.filter { it.provinceShort == selectedProvinceShort }
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "시 · 군 선택 (${filtered.size}곳)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "닫기")
+                    }
+                }
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("시/군 또는 도 검색 (예: 강릉, 가평, 제주)") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(provinceTabs) { tab ->
+                        FilterChip(
+                            selected = selectedProvinceShort == tab,
+                            onClick = { selectedProvinceShort = tab },
+                            label = { Text(tab) },
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp),
+                ) {
+                    items(filtered, key = { it.id }) { region ->
+                        val isSelected = region.id == selectedRegionId
+                        Surface(
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(region) },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = region.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

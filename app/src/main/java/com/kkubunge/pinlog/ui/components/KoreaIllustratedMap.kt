@@ -1,0 +1,579 @@
+package com.kkubunge.pinlog.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.kkubunge.pinlog.model.KoreaProvince
+import com.kkubunge.pinlog.model.LatLngPoint
+import com.kkubunge.pinlog.model.RegionSummary
+import com.kkubunge.pinlog.ui.theme.CoralPin
+import com.kkubunge.pinlog.ui.theme.DeepTeal
+import com.kkubunge.pinlog.ui.theme.MintVisited
+import kotlin.math.cos
+import kotlin.math.roundToInt
+
+private const val MAP_MIN_LNG = 124.55
+private const val MAP_MAX_LNG = 132.00
+private const val MAP_MIN_LAT = 33.00
+private const val MAP_MAX_LAT = 38.72
+private val COS_REF_LAT = cos(Math.toRadians(35.8))
+
+private val provinceFillPalette = mapOf(
+    "11" to Color(0xFFFFF1E6),
+    "21" to Color(0xFFEBF5F0),
+    "22" to Color(0xFFF7EFE5),
+    "23" to Color(0xFFEEF4F8),
+    "24" to Color(0xFFFDF2E9),
+    "25" to Color(0xFFF2F5EA),
+    "26" to Color(0xFFEBF3F7),
+    "29" to Color(0xFFF4F1FA),
+    "31" to Color(0xFFF6F2E7),
+    "32" to Color(0xFFEAF3E6),
+    "33" to Color(0xFFF8F4E6),
+    "34" to Color(0xFFF5EFE3),
+    "35" to Color(0xFFEDF5EC),
+    "36" to Color(0xFFF6F0E4),
+    "37" to Color(0xFFF2EFE8),
+    "38" to Color(0xFFEBF2EE),
+    "39" to Color(0xFFFDF1E4),
+)
+
+private fun geoToNormalized(lat: Double, lng: Double): Pair<Float, Float> {
+    val u = ((lng - MAP_MIN_LNG) / (MAP_MAX_LNG - MAP_MIN_LNG)).toFloat()
+    val v = ((MAP_MAX_LAT - lat) / (MAP_MAX_LAT - MAP_MIN_LAT)).toFloat()
+    return u to v
+}
+
+/**
+ * 대한민국 일러스트 벡터 지도 + 시/군 단위 통합 Pin 마커 뷰.
+ */
+@Composable
+fun KoreaIllustratedMap(
+    provinces: List<KoreaProvince>,
+    summaries: List<RegionSummary>,
+    selectedRegionId: String?,
+    colorVisitedRegions: Boolean,
+    showPinLabels: Boolean,
+    onPinClick: (RegionSummary) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f) }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clipToBounds()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFDCEEF5),
+                        Color(0xFFCDE5EF),
+                        Color(0xFFD5EAF1),
+                    ),
+                ),
+            ),
+    ) {
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+
+        // 기본 1.0x에서 한반도 전체가 여유 있게 들어오도록 기준 사각형 계산
+        val geoAspect = (((MAP_MAX_LNG - MAP_MIN_LNG) * COS_REF_LAT) / (MAP_MAX_LAT - MAP_MIN_LAT)).toFloat()
+        val pad = 0.90f
+        val (baseW, baseH) = if (widthPx / heightPx > geoAspect) {
+            val h = heightPx * pad
+            (h * geoAspect) to h
+        } else {
+            val w = widthPx * pad
+            w to (w / geoAspect)
+        }
+        val baseLeft = (widthPx - baseW) / 2f
+        val baseTop = (heightPx - baseH) / 2f
+
+        var zoom by remember { mutableFloatStateOf(1.0f) }
+        var panX by remember { mutableFloatStateOf(0f) }
+        var panY by remember { mutableFloatStateOf(0f) }
+
+        fun toScreen(lat: Double, lng: Double): Offset {
+            val (u, v) = geoToNormalized(lat, lng)
+            val bx = baseLeft + u * baseW
+            val by = baseTop + v * baseH
+            val cx = widthPx / 2f
+            val cy = heightPx / 2f
+            return Offset(
+                x = cx + (bx - cx) * zoom + panX,
+                y = cy + (by - cy) * zoom + panY,
+            )
+        }
+
+        // 1. 일러스트 벡터 지도 캔버스 (바다 격자 + 그림자 + 17개 시·도 + 방문 시·군 색칠)
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(widthPx, heightPx) {
+                    detectTransformGestures { centroid, pan, gestureZoom, _ ->
+                        val newZoom = (zoom * gestureZoom).coerceIn(0.85f, 6.5f)
+                        val zoomFactor = newZoom / zoom
+                        val cx = widthPx / 2f
+                        val cy = heightPx / 2f
+
+                        val nextPanX = (centroid.x - cx) * (1f - zoomFactor) + panX * zoomFactor + pan.x
+                        val nextPanY = (centroid.y - cy) * (1f - zoomFactor) + panY * zoomFactor + pan.y
+
+                        val maxPanX = widthPx * 0.65f * newZoom
+                        val maxPanY = heightPx * 0.65f * newZoom
+                        zoom = newZoom
+                        panX = nextPanX.coerceIn(-maxPanX, maxPanX)
+                        panY = nextPanY.coerceIn(-maxPanY, maxPanY)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { tapOffset ->
+                            if (zoom > 2.2f) {
+                                zoom = 1.0f
+                                panX = 0f
+                                panY = 0f
+                            } else {
+                                val newZoom = (zoom * 1.9f).coerceAtMost(5.0f)
+                                val factor = newZoom / zoom
+                                val cx = widthPx / 2f
+                                val cy = heightPx / 2f
+                                panX = (tapOffset.x - cx) * (1f - factor) + panX * factor
+                                panY = (tapOffset.y - cy) * (1f - factor) + panY * factor
+                                zoom = newZoom
+                            }
+                        },
+                    )
+                },
+        ) {
+            // 은은한 아틀라스 위·경선 격자
+            val gridColor = Color(0xFF8DB4C4).copy(alpha = 0.25f)
+            for (lng in 125..132) {
+                val p1 = toScreen(MAP_MAX_LAT, lng.toDouble())
+                val p2 = toScreen(MAP_MIN_LAT, lng.toDouble())
+                drawLine(gridColor, p1, p2, strokeWidth = 1.2f, pathEffect = dashEffect)
+            }
+            for (lat in 33..38) {
+                val p1 = toScreen(lat.toDouble(), MAP_MIN_LNG)
+                val p2 = toScreen(lat.toDouble(), MAP_MAX_LNG)
+                drawLine(gridColor, p1, p2, strokeWidth = 1.2f, pathEffect = dashEffect)
+            }
+
+            // 1단계: 육지 입체 그림자
+            val shadowOffset = Offset(4.dp.toPx(), 5.dp.toPx())
+            provinces.forEach { province ->
+                province.polygons.forEach { ring ->
+                    val path = buildRingPath(ring, ::toScreen, shadowOffset)
+                    drawPath(path, color = Color(0xFF9ABCCB).copy(alpha = 0.45f))
+                }
+            }
+
+            // 2단계: 시·도 일러스트 면 채우기
+            provinces.forEach { province ->
+                val fill = provinceFillPalette[province.code] ?: Color(0xFFF6F2E8)
+                province.polygons.forEach { ring ->
+                    val path = buildRingPath(ring, ::toScreen)
+                    drawPath(path, color = fill)
+                }
+            }
+
+            // 3단계: 방문한 시·군 영역 색칠(옵션)
+            if (colorVisitedRegions) {
+                summaries.forEach { summary ->
+                    val isSelected = summary.region.id == selectedRegionId
+                    val regionColor = when {
+                        isSelected -> CoralPin.copy(alpha = 0.48f)
+                        summary.visitCount >= 3 -> MintVisited.copy(alpha = 0.56f)
+                        else -> MintVisited.copy(alpha = 0.36f)
+                    }
+                    val borderColor = if (isSelected) CoralPin else DeepTeal.copy(alpha = 0.55f)
+                    summary.region.polygons.forEach { ring ->
+                        val path = buildRingPath(ring, ::toScreen)
+                        drawPath(path, color = regionColor)
+                        drawPath(
+                            path,
+                            color = borderColor,
+                            style = Stroke(width = if (isSelected) 2.2f else 1.2f, join = StrokeJoin.Round),
+                        )
+                    }
+                }
+            }
+
+            // 4단계: 시·도 경계선 및 해안선 테두리
+            provinces.forEach { province ->
+                province.polygons.forEach { ring ->
+                    val path = buildRingPath(ring, ::toScreen)
+                    drawPath(
+                        path,
+                        color = Color(0xFF7D99A7),
+                        style = Stroke(
+                            width = (1.3f * (0.85f + zoom * 0.15f)).coerceAtMost(2.5f),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
+            }
+
+            // 5단계: 우측 상단 미니 나침반 로즈 장식
+            drawCompassRose(
+                center = Offset(size.width - 36.dp.toPx(), 78.dp.toPx()),
+                radius = 16.dp.toPx(),
+            )
+        }
+
+        // 2. 은은한 바다 & 도 이름 워터마크 라벨
+        SeaLabel(
+            text = "동 해",
+            offset = toScreen(37.25, 130.05),
+            widthPx = widthPx,
+            heightPx = heightPx,
+        )
+        SeaLabel(
+            text = "서 해",
+            offset = toScreen(35.85, 125.45),
+            widthPx = widthPx,
+            heightPx = heightPx,
+        )
+        SeaLabel(
+            text = "남 해",
+            offset = toScreen(33.90, 128.45),
+            widthPx = widthPx,
+            heightPx = heightPx,
+        )
+
+        // 시·도 약칭 라벨 (해당 도의 대표 중심)
+        provinces.forEach { province ->
+            // 광역시(부산/대구/광주/대전/울산/인천/세종)는 적당히 확대되었거나 겹침이 적을 때 표시
+            val isMetro = province.code in setOf("11", "21", "22", "23", "24", "25", "26", "29")
+            if (!isMetro || zoom >= 1.35f || province.code == "11") {
+                val pos = toScreen(province.centerLat, province.centerLng)
+                if (pos.x in -40f..(widthPx + 40f) && pos.y in -40f..(heightPx + 40f)) {
+                    Text(
+                        text = province.shortName,
+                        fontSize = if (isMetro) 10.sp else 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF607683).copy(alpha = 0.65f),
+                        modifier = Modifier.offset {
+                            IntOffset(
+                                x = (pos.x - 14.dp.toPx()).roundToInt(),
+                                y = (pos.y - 8.dp.toPx()).roundToInt(),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
+        // 3. 시·군 단위 통합 Pin 마커 오버레이 (한 시/군에 여러 곳을 가도 Pin 1개만 표시)
+        summaries.forEach { summary ->
+            val pos = toScreen(summary.region.centerLat, summary.region.centerLng)
+            if (pos.x in -60f..(widthPx + 60f) && pos.y in -60f..(heightPx + 60f)) {
+                val isSelected = summary.region.id == selectedRegionId
+                RegionPinMarker(
+                    summary = summary,
+                    isSelected = isSelected,
+                    showLabel = showPinLabels || isSelected || zoom >= 1.5f,
+                    screenPos = pos,
+                    onClick = { onPinClick(summary) },
+                )
+            }
+        }
+
+        // 4. 빈 지도 안내 배지 (기록이 아직 없을 때)
+        if (summaries.isEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, end = 88.dp, bottom = 20.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LocationOn,
+                        contentDescription = null,
+                        tint = CoralPin,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = "오른쪽 + 버튼으로 GPS가 담긴 사진·동영상을 올리면 시/군 핀이 자동으로 찍혀요!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+
+        // 5. 우측 상단 줌/전체맞춤 컨트롤
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 14.dp, end = 12.dp),
+        ) {
+            MapZoomButton(
+                icon = Icons.Default.Add,
+                contentDescription = "지도 확대",
+                onClick = { zoom = (zoom * 1.35f).coerceAtMost(6.5f) },
+            )
+            MapZoomButton(
+                icon = Icons.Default.Remove,
+                contentDescription = "지도 축소",
+                onClick = { zoom = (zoom / 1.35f).coerceAtLeast(0.85f) },
+            )
+            MapZoomButton(
+                icon = Icons.Default.CenterFocusStrong,
+                contentDescription = "대한민국 전체 보기",
+                onClick = {
+                    zoom = 1.0f
+                    panX = 0f
+                    panY = 0f
+                },
+            )
+        }
+    }
+}
+
+private fun buildRingPath(
+    ring: List<LatLngPoint>,
+    toScreen: (Double, Double) -> Offset,
+    shift: Offset = Offset.Zero,
+): Path {
+    val path = Path()
+    if (ring.isEmpty()) return path
+    val first = toScreen(ring[0].lat, ring[0].lng) + shift
+    path.moveTo(first.x, first.y)
+    for (i in 1 until ring.size) {
+        val pt = toScreen(ring[i].lat, ring[i].lng) + shift
+        path.lineTo(pt.x, pt.y)
+    }
+    path.close()
+    return path
+}
+
+private fun DrawScope.drawCompassRose(center: Offset, radius: Float) {
+    val ringColor = Color(0xFF6B8B9C).copy(alpha = 0.45f)
+    drawCircle(color = ringColor, radius = radius, center = center, style = Stroke(width = 1.4f))
+    drawLine(
+        color = CoralPin.copy(alpha = 0.75f),
+        start = center,
+        end = Offset(center.x, center.y - radius * 0.9f),
+        strokeWidth = 2.4f,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = ringColor,
+        start = center,
+        end = Offset(center.x, center.y + radius * 0.85f),
+        strokeWidth = 1.6f,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = ringColor,
+        start = Offset(center.x - radius * 0.75f, center.y),
+        end = Offset(center.x + radius * 0.75f, center.y),
+        strokeWidth = 1.4f,
+        cap = StrokeCap.Round,
+    )
+}
+
+@Composable
+private fun SeaLabel(
+    text: String,
+    offset: Offset,
+    widthPx: Float,
+    heightPx: Float,
+) {
+    if (offset.x in 0f..widthPx && offset.y in 0f..heightPx) {
+        val density = LocalDensity.current
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 3.sp,
+            color = Color(0xFF5D899C).copy(alpha = 0.55f),
+            modifier = Modifier.offset {
+                with(density) {
+                    IntOffset(
+                        x = (offset.x - 16.dp.toPx()).roundToInt(),
+                        y = (offset.y - 8.dp.toPx()).roundToInt(),
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun RegionPinMarker(
+    summary: RegionSummary,
+    isSelected: Boolean,
+    showLabel: Boolean,
+    screenPos: Offset,
+    onClick: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val scale by animateFloatAsState(targetValue = if (isSelected) 1.18f else 1.0f, label = "pinScale")
+    val pinWidthDp = 30.dp * scale
+    val pinHeightDp = 36.dp * scale
+    val boxHalfWidthPx = with(density) { 46.dp.toPx() }
+    val tipYOffsetPx = with(density) { pinHeightDp.toPx() }
+
+    val pinBg = when {
+        isSelected -> DeepTeal
+        summary.visitCount >= 5 -> Color(0xFFD64933)
+        else -> CoralPin
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .zIndex(if (isSelected) 10f else 1f)
+            .offset {
+                IntOffset(
+                    x = (screenPos.x - boxHalfWidthPx).roundToInt(),
+                    y = (screenPos.y - tipYOffsetPx).roundToInt(),
+                )
+            }
+            .size(width = 92.dp, height = 62.dp)
+            .clickable(onClick = onClick),
+    ) {
+        // 핀 헤드 (물방울/뱃지 모양)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(pinWidthDp)
+                .shadow(if (isSelected) 6.dp else 3.dp, CircleShape)
+                .clip(CircleShape)
+                .background(pinBg)
+                .border(2.dp, Color.White, CircleShape),
+        ) {
+            if (summary.visitCount > 1) {
+                Text(
+                    text = summary.visitCount.toString(),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
+            }
+        }
+        // 핀 꼬리 (작은 역삼각형/점)
+        Box(
+            modifier = Modifier
+                .size(width = 3.dp, height = 5.dp)
+                .background(pinBg, RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)),
+        )
+
+        if (showLabel) {
+            Surface(
+                color = if (isSelected) DeepTeal else Color.White.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, if (isSelected) Color.White else Color(0xFFD2CBC0)),
+                shadowElevation = 2.dp,
+            ) {
+                Text(
+                    text = summary.region.shortLabel,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isSelected) Color.White else Color(0xFF1F2A33),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MapZoomButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 3.dp,
+        modifier = Modifier
+            .size(36.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
