@@ -200,7 +200,7 @@ fun PinLogApp(
                 }
             },
             floatingActionButton = {
-                if (currentTab != PinLogTab.SETTINGS) {
+                if (currentTab == PinLogTab.MAP) {
                     ExtendedFloatingActionButton(
                         onClick = {
                             editingLog = null
