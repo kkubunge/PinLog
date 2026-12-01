@@ -41,8 +41,10 @@ class KoreaMapCatalogTest {
         assertEquals("부산광역시", catalog.findByPointOffline(35.1587, 129.1604)?.cityName)
         assertEquals("기장군", catalog.findByPointOffline(35.2446, 129.2224)?.cityName)
         assertEquals("강릉시", catalog.findByPointOffline(37.7956, 128.8965)?.cityName)
-        assertEquals("서귀포시", catalog.findByPointOffline(33.4584, 126.9425)?.cityName)
-        assertEquals("강화군", catalog.findByPointOffline(37.7465, 126.4881)?.cityName)
+        assertEquals("제주도", catalog.findByPointOffline(33.4584, 126.9425)?.cityName)
+        assertEquals("제주도", catalog.findByPointOffline(33.4996, 126.5312)?.cityName)
+        assertEquals("강화도", catalog.findByPointOffline(37.7465, 126.4881)?.cityName)
+        assertEquals("울릉도", catalog.findByPointOffline(37.4844, 130.9057)?.cityName)
         assertEquals("수원시", catalog.findByPointOffline(37.2871, 127.0119)?.cityName)
         assertEquals("창원시", catalog.findByPointOffline(35.1469, 128.6596)?.cityName)
         assertEquals("군위군", catalog.findByPointOffline(36.2428, 128.5728)?.cityName)
@@ -58,6 +60,25 @@ class KoreaMapCatalogTest {
         )
         assertNotNull(seongnam)
         assertEquals("성남시", seongnam?.cityName)
+
+        val seogwipoAsJeju = catalog.resolveFromAddressStrings(
+            adminArea = "제주특별자치도",
+            locality = "서귀포시",
+        )
+        assertEquals("39000", seogwipoAsJeju?.id)
+        assertEquals("제주도", seogwipoAsJeju?.cityName)
+
+        val ganghwaIsland = catalog.resolveFromAddressStrings(
+            adminArea = "인천광역시",
+            locality = "강화군",
+        )
+        assertEquals("강화도", ganghwaIsland?.cityName)
+
+        val geojeIsland = catalog.resolveFromAddressStrings(
+            adminArea = "경상남도",
+            locality = "거제시",
+        )
+        assertEquals("거제도", geojeIsland?.cityName)
 
         val gangwonGoseong = catalog.resolveFromAddressStrings(
             adminArea = "강원특별자치도",

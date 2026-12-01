@@ -47,8 +47,33 @@ class PinLogRepository(
         if (!dbFile.exists()) return PinLogDatabase()
         return runCatching {
             val raw = dbFile.readText(Charsets.UTF_8)
-            json.decodeFromString<PinLogDatabase>(raw)
+            val loaded = json.decodeFromString<PinLogDatabase>(raw)
+            migrateLegacyRegionIds(loaded)
         }.getOrDefault(PinLogDatabase())
+    }
+
+    /**
+     * 이전 버전에서 저장된 제주시(39010)·서귀포시(39020) 기록을 '제주도(39000)'로 자동 통합하고
+     * 섬 지역 표기(울릉도·거제도·남해도·강화도·진도·완도)를 최신 카탈로그와 맞춘다.
+     */
+    private fun migrateLegacyRegionIds(db: PinLogDatabase): PinLogDatabase {
+        val migratedLogs = db.logs.map { log ->
+            val normalizedId = when (log.regionId) {
+                "39010", "39020" -> "39000"
+                else -> log.regionId
+            }
+            val region = catalog.findById(normalizedId)
+            if (region != null && (normalizedId != log.regionId || log.cityName != region.cityName)) {
+                log.copy(
+                    regionId = region.id,
+                    provinceName = region.provinceName,
+                    cityName = region.cityName,
+                )
+            } else {
+                log
+            }
+        }
+        return db.copy(logs = migratedLogs)
     }
 
     @Synchronized
@@ -185,7 +210,7 @@ class PinLogRepository(
     fun exportBackupJson(): String = json.encodeToString(_database.value)
 
     fun importBackupJson(rawJson: String): Result<Int> = runCatching {
-        val imported = json.decodeFromString<PinLogDatabase>(rawJson)
+        val imported = migrateLegacyRegionIds(json.decodeFromString<PinLogDatabase>(rawJson))
         val mergedById = _database.value.logs.associateBy { it.id }.toMutableMap()
         var addedOrUpdated = 0
         for (log in imported.logs) {

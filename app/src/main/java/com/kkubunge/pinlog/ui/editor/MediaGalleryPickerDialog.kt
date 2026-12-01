@@ -79,7 +79,7 @@ private enum class GalleryFilter(val label: String) {
  */
 @Composable
 fun MediaGalleryPickerDialog(
-    maxSelection: Int = 10,
+    maxSelection: Int = 20,
     onDismiss: () -> Unit,
     onConfirm: (List<Uri>) -> Unit,
 ) {

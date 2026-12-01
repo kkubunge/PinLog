@@ -88,6 +88,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
 
+private const val MAX_MEDIA_ITEMS = 20
 private val presetTags = listOf("바다", "산", "맛집", "카페", "캠핑", "가족여행", "혼여행", "야경", "드라이브")
 
 /**
@@ -141,13 +142,20 @@ fun LogEditorSheet(
 
     fun handlePickedUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        val remaining = (MAX_MEDIA_ITEMS - mediaItems.size).coerceAtLeast(0)
+        if (remaining == 0) {
+            gpsFound = false
+            gpsStatusMessage = "사진·동영상은 기록당 최대 ${MAX_MEDIA_ITEMS}개까지 첨부할 수 있습니다."
+            return
+        }
+        val targetUris = uris.take(remaining)
         scope.launch {
             isAnalyzingMedia = true
             gpsStatusMessage = "사진·동영상의 GPS 위치 정보를 분석하고 있습니다..."
             gpsFound = null
 
             val newlyAdded = mutableListOf<MediaItem>()
-            for (uri in uris) {
+            for (uri in targetUris) {
                 val item = copyMedia(uri)
                 if (item != null) {
                     newlyAdded.add(item)
@@ -195,7 +203,7 @@ fun LogEditorSheet(
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(10),
+        contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_MEDIA_ITEMS),
     ) { uris ->
         handlePickedUris(uris)
     }
@@ -294,7 +302,7 @@ fun LogEditorSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "사진 · 동영상 업로드 (GPS 자동 시/군 인식)",
+                        text = "사진 · 동영상 업로드 (${mediaItems.size}/$MAX_MEDIA_ITEMS · GPS 자동 인식)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
@@ -593,7 +601,7 @@ fun LogEditorSheet(
 
     if (showInAppGallery) {
         MediaGalleryPickerDialog(
-            maxSelection = 10,
+            maxSelection = (MAX_MEDIA_ITEMS - mediaItems.size).coerceAtLeast(1),
             onDismiss = { showInAppGallery = false },
             onConfirm = { pickedUris ->
                 showInAppGallery = false
