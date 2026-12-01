@@ -346,15 +346,32 @@ fun KoreaIllustratedMap(
             }
         }
 
-        // 3. 시·군 단위 통합 Pin 마커 오버레이 (한 시/군에 여러 곳을 가도 Pin 1개만 표시)
+        // 3-1. 하단 레이어: 핀 라벨만 먼저 렌더링 (핀과 겹칠 때 항상 핀이 라벨 위로 올라오도록 분리)
         summaries.forEach { summary ->
             val pos = toScreen(summary.region.centerLat, summary.region.centerLng)
             if (pos.x in -60f..(widthPx + 60f) && pos.y in -60f..(heightPx + 60f)) {
                 val isSelected = summary.region.id == selectedRegionId
-                RegionPinMarker(
+                val shouldShowLabel = showPinLabels || isSelected || zoom >= 1.5f
+                if (shouldShowLabel) {
+                    RegionPinLabel(
+                        summary = summary,
+                        isSelected = isSelected,
+                        darkTheme = darkTheme,
+                        screenPos = pos,
+                        onClick = { onPinClick(summary) },
+                    )
+                }
+            }
+        }
+
+        // 3-2. 상단 레이어: 물방울 핀 본체만 라벨보다 높은 zIndex로 렌더링
+        summaries.forEach { summary ->
+            val pos = toScreen(summary.region.centerLat, summary.region.centerLng)
+            if (pos.x in -60f..(widthPx + 60f) && pos.y in -60f..(heightPx + 60f)) {
+                val isSelected = summary.region.id == selectedRegionId
+                RegionPinHead(
                     summary = summary,
                     isSelected = isSelected,
-                    showLabel = showPinLabels || isSelected || zoom >= 1.5f,
                     darkTheme = darkTheme,
                     screenPos = pos,
                     onClick = { onPinClick(summary) },
@@ -503,10 +520,79 @@ private val visitPinPalette = listOf(
 )
 
 @Composable
-private fun RegionPinMarker(
+private fun RegionPinLabel(
     summary: RegionSummary,
     isSelected: Boolean,
-    showLabel: Boolean,
+    darkTheme: Boolean,
+    screenPos: Offset,
+    onClick: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val containerWidthDp = 92.dp
+    val boxHalfWidthPx = with(density) { (containerWidthDp / 2f).toPx() }
+    val topOffsetPx = with(density) { 2.dp.toPx() }
+
+    val labelBg = when {
+        isSelected -> DeepTeal
+        darkTheme -> Color(0xFF1A2936).copy(alpha = 0.92f)
+        else -> Color.White.copy(alpha = 0.92f)
+    }
+    val labelBorder = when {
+        isSelected -> Color.White
+        darkTheme -> Color(0xFF476378)
+        else -> Color(0xFFD5CFC4)
+    }
+    val labelTextColor = when {
+        isSelected -> Color.White
+        darkTheme -> Color(0xFFEAF2F8)
+        else -> Color(0xFF1F2A33)
+    }
+    val labelText = if (summary.visitCount > 1) {
+        "${summary.region.shortLabel} · ${summary.visitCount}"
+    } else {
+        summary.region.shortLabel
+    }
+
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = Modifier
+            .zIndex(if (isSelected) 4f else 2f)
+            .offset {
+                IntOffset(
+                    x = (screenPos.x - boxHalfWidthPx).roundToInt(),
+                    y = (screenPos.y + topOffsetPx).roundToInt(),
+                )
+            }
+            .size(width = containerWidthDp, height = 22.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
+    ) {
+        Surface(
+            color = labelBg,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(0.8.dp, labelBorder),
+            shadowElevation = 1.5.dp,
+        ) {
+            Text(
+                text = labelText,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = labelTextColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RegionPinHead(
+    summary: RegionSummary,
+    isSelected: Boolean,
     darkTheme: Boolean,
     screenPos: Offset,
     onClick: () -> Unit,
@@ -515,24 +601,24 @@ private fun RegionPinMarker(
     val scale by animateFloatAsState(targetValue = if (isSelected) 1.26f else 1.0f, label = "pinScale")
     val pinWidthDp = 19.dp * scale
     val pinHeightDp = 25.dp * scale
-    val containerWidthDp = 88.dp
-    val boxHalfWidthPx = with(density) { (containerWidthDp / 2f).toPx() }
+    val touchWidthDp = 32.dp
+    val boxHalfWidthPx = with(density) { (touchWidthDp / 2f).toPx() }
     val tipYOffsetPx = with(density) { (pinHeightDp + 2.dp).toPx() }
 
     val colorTier = summary.visitCount.coerceIn(1, 5)
     val activeColors = visitPinPalette.take(colorTier)
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        contentAlignment = Alignment.TopCenter,
         modifier = Modifier
-            .zIndex(if (isSelected) 10f else 1f)
+            .zIndex(if (isSelected) 20f else 10f)
             .offset {
                 IntOffset(
                     x = (screenPos.x - boxHalfWidthPx).roundToInt(),
                     y = (screenPos.y - tipYOffsetPx).roundToInt(),
                 )
             }
-            .size(width = containerWidthDp, height = 52.dp)
+            .size(width = touchWidthDp, height = pinHeightDp + 4.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -626,46 +712,6 @@ private fun RegionPinMarker(
                 radius = w * 0.16f,
                 center = Offset(cx, h * 0.36f),
             )
-        }
-
-        if (showLabel) {
-            Spacer(modifier = Modifier.height(1.dp))
-            val labelBg = when {
-                isSelected -> DeepTeal
-                darkTheme -> Color(0xFF1A2936).copy(alpha = 0.92f)
-                else -> Color.White.copy(alpha = 0.92f)
-            }
-            val labelBorder = when {
-                isSelected -> Color.White
-                darkTheme -> Color(0xFF476378)
-                else -> Color(0xFFD5CFC4)
-            }
-            val labelTextColor = when {
-                isSelected -> Color.White
-                darkTheme -> Color(0xFFEAF2F8)
-                else -> Color(0xFF1F2A33)
-            }
-            val labelText = if (summary.visitCount > 1) {
-                "${summary.region.shortLabel} · ${summary.visitCount}"
-            } else {
-                summary.region.shortLabel
-            }
-            Surface(
-                color = labelBg,
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(0.8.dp, labelBorder),
-                shadowElevation = 1.5.dp,
-            ) {
-                Text(
-                    text = labelText,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = labelTextColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                )
-            }
         }
     }
 }
