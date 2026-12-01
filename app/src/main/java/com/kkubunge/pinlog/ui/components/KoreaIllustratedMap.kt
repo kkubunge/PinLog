@@ -4,20 +4,21 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -35,10 +36,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -503,16 +503,22 @@ private fun RegionPinMarker(
     onClick: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val scale by animateFloatAsState(targetValue = if (isSelected) 1.18f else 1.0f, label = "pinScale")
-    val pinWidthDp = 30.dp * scale
-    val pinHeightDp = 36.dp * scale
-    val boxHalfWidthPx = with(density) { 46.dp.toPx() }
-    val tipYOffsetPx = with(density) { pinHeightDp.toPx() }
+    val scale by animateFloatAsState(targetValue = if (isSelected) 1.24f else 1.0f, label = "pinScale")
+    val pinWidthDp = 18.dp * scale
+    val pinHeightDp = 24.dp * scale
+    val containerWidthDp = 88.dp
+    val boxHalfWidthPx = with(density) { (containerWidthDp / 2f).toPx() }
+    val tipYOffsetPx = with(density) { (pinHeightDp + 2.dp).toPx() }
 
-    val pinBg = when {
+    val pinTopColor = when {
+        isSelected -> Color(0xFF2FA89A)
+        summary.visitCount >= 5 -> Color(0xFFE05236)
+        else -> Color(0xFFF28264)
+    }
+    val pinBottomColor = when {
         isSelected -> DeepTeal
-        summary.visitCount >= 5 -> Color(0xFFD64933)
-        else -> CoralPin
+        summary.visitCount >= 5 -> Color(0xFFB3321B)
+        else -> Color(0xFFD6563A)
     }
 
     Column(
@@ -525,72 +531,112 @@ private fun RegionPinMarker(
                     y = (screenPos.y - tipYOffsetPx).roundToInt(),
                 )
             }
-            .size(width = 92.dp, height = 62.dp)
-            .clickable(onClick = onClick),
+            .size(width = containerWidthDp, height = 50.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
     ) {
-        // 핀 헤드 (물방울/뱃지 모양)
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(pinWidthDp)
-                .shadow(if (isSelected) 6.dp else 3.dp, CircleShape)
-                .clip(CircleShape)
-                .background(pinBg)
-                .border(2.dp, Color.White, CircleShape),
+        // 슬림한 정통 물방울(Teardrop) 지도 핀 벡터
+        Canvas(
+            modifier = Modifier.size(width = pinWidthDp, height = pinHeightDp + 3.dp),
         ) {
-            if (summary.visitCount > 1) {
-                Text(
-                    text = summary.visitCount.toString(),
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
+            val w = size.width
+            val h = size.height - 3.dp.toPx()
+            val cx = w / 2f
+
+            // 바닥 타원 그림자 (핀 끝이 지도에 꽂힌 입체감)
+            drawOval(
+                color = Color.Black.copy(alpha = if (darkTheme) 0.38f else 0.22f),
+                topLeft = Offset(cx - w * 0.26f, h - 1.2.dp.toPx()),
+                size = Size(w * 0.52f, 3.6.dp.toPx()),
+            )
+
+            // 물방울 핀 본체 경로 (상단 둥근 헤드 → 하단 뾰족한 팁)
+            val pinPath = Path().apply {
+                moveTo(cx, h)
+                cubicTo(
+                    cx - w * 0.08f, h * 0.72f,
+                    w * 0.04f, h * 0.56f,
+                    w * 0.04f, h * 0.36f,
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(Color.White),
+                cubicTo(
+                    w * 0.04f, h * 0.14f,
+                    w * 0.24f, h * 0.02f,
+                    cx, h * 0.02f,
                 )
+                cubicTo(
+                    w * 0.76f, h * 0.02f,
+                    w * 0.96f, h * 0.14f,
+                    w * 0.96f, h * 0.36f,
+                )
+                cubicTo(
+                    w * 0.96f, h * 0.56f,
+                    cx + w * 0.08f, h * 0.72f,
+                    cx, h,
+                )
+                close()
             }
+
+            drawPath(
+                path = pinPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(pinTopColor, pinBottomColor),
+                    startY = 0f,
+                    endY = h,
+                ),
+            )
+            drawPath(
+                path = pinPath,
+                color = Color.White.copy(alpha = 0.95f),
+                style = Stroke(width = 1.25.dp.toPx(), join = StrokeJoin.Round),
+            )
+
+            // 핀 헤드 중앙의 작은 흰색 홀(포인트)
+            drawCircle(
+                color = Color.White,
+                radius = w * 0.17f,
+                center = Offset(cx, h * 0.36f),
+            )
         }
-        // 핀 꼬리 (작은 역삼각형/점)
-        Box(
-            modifier = Modifier
-                .size(width = 3.dp, height = 5.dp)
-                .background(pinBg, RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)),
-        )
 
         if (showLabel) {
+            Spacer(modifier = Modifier.height(1.dp))
             val labelBg = when {
                 isSelected -> DeepTeal
-                darkTheme -> Color(0xFF1A2936).copy(alpha = 0.94f)
-                else -> Color.White.copy(alpha = 0.94f)
+                darkTheme -> Color(0xFF1A2936).copy(alpha = 0.92f)
+                else -> Color.White.copy(alpha = 0.92f)
             }
             val labelBorder = when {
                 isSelected -> Color.White
                 darkTheme -> Color(0xFF476378)
-                else -> Color(0xFFD2CBC0)
+                else -> Color(0xFFD5CFC4)
             }
             val labelTextColor = when {
                 isSelected -> Color.White
                 darkTheme -> Color(0xFFEAF2F8)
                 else -> Color(0xFF1F2A33)
             }
+            val labelText = if (summary.visitCount > 1) {
+                "${summary.region.shortLabel} · ${summary.visitCount}"
+            } else {
+                summary.region.shortLabel
+            }
             Surface(
                 color = labelBg,
                 shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, labelBorder),
-                shadowElevation = 2.dp,
+                border = BorderStroke(0.8.dp, labelBorder),
+                shadowElevation = 1.5.dp,
             ) {
                 Text(
-                    text = summary.region.shortLabel,
-                    fontSize = 10.sp,
+                    text = labelText,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = labelTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                 )
             }
         }
