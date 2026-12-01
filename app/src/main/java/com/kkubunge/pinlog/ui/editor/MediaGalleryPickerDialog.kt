@@ -97,7 +97,7 @@ fun MediaGalleryPickerDialog(
 
     LaunchedEffect(Unit) {
         isLoading = true
-        entries = queryDeviceGallery(context, limit = 600)
+        entries = queryDeviceGallery(context)
         isLoading = false
     }
 
@@ -123,28 +123,44 @@ fun MediaGalleryPickerDialog(
                 // 상단 바
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "닫기")
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "갤러리에서 선택 (원본 GPS 유지)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "최대 ${maxSelection}개 선택 가능 · ${selectedUris.size}개 선택됨 (전체 ${visibleEntries.size}개)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                // 필터 칩 + 맨 오른쪽 추가 버튼
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "닫기")
-                        }
-                        Column {
-                            Text(
-                                text = "갤러리에서 선택 (원본 GPS 유지)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "최대 ${maxSelection}개 선택 가능 · ${selectedUris.size}개 선택됨",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GalleryFilter.entries.forEach { item ->
+                            FilterChip(
+                                selected = filter == item,
+                                onClick = { filter = item },
+                                label = { Text(item.label) },
                             )
                         }
                     }
@@ -152,21 +168,12 @@ fun MediaGalleryPickerDialog(
                     Button(
                         onClick = { onConfirm(selectedUris) },
                         enabled = selectedUris.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     ) {
-                        Text("추가 (${selectedUris.size})")
-                    }
-                }
-
-                // 필터 칩
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    GalleryFilter.entries.forEach { item ->
-                        FilterChip(
-                            selected = filter == item,
-                            onClick = { filter = item },
-                            label = { Text(item.label) },
+                        Text(
+                            text = "추가 (${selectedUris.size})",
+                            maxLines = 1,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
                 }
@@ -198,7 +205,7 @@ fun MediaGalleryPickerDialog(
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(4.dp),
+                        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 32.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f),
@@ -307,14 +314,15 @@ fun MediaGalleryPickerDialog(
     }
 }
 
-private suspend fun queryDeviceGallery(context: Context, limit: Int): List<DeviceGalleryEntry> =
+private suspend fun queryDeviceGallery(context: Context): List<DeviceGalleryEntry> =
     withContext(Dispatchers.IO) {
-        val result = mutableListOf<DeviceGalleryEntry>()
+        val result = ArrayList<DeviceGalleryEntry>(1024)
 
-        // 사진 조회
+        // 기기 전체 사진 조회 (제한 없이 모든 과거 여행 사진까지 스크롤 가능)
         runCatching {
             val projection = arrayOf(
                 MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DATE_TAKEN,
                 MediaStore.Images.Media.DATE_ADDED,
             )
             context.contentResolver.query(
@@ -325,28 +333,30 @@ private suspend fun queryDeviceGallery(context: Context, limit: Int): List<Devic
                 "${MediaStore.Images.Media.DATE_ADDED} DESC",
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
-                var count = 0
-                while (cursor.moveToNext() && count < limit) {
+                val takenCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
+                val addedCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+                while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
-                    val date = cursor.getLong(dateCol)
+                    val takenMs = if (takenCol >= 0 && !cursor.isNull(takenCol)) cursor.getLong(takenCol) else 0L
+                    val addedSec = cursor.getLong(addedCol)
+                    val sortKey = if (takenMs > 0L) takenMs / 1000L else addedSec
                     result.add(
                         DeviceGalleryEntry(
                             uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id),
                             mediaType = MediaType.IMAGE,
-                            dateAddedSec = date,
+                            dateAddedSec = sortKey,
                             durationMs = null,
                         ),
                     )
-                    count++
                 }
             }
         }
 
-        // 동영상 조회
+        // 기기 전체 동영상 조회
         runCatching {
             val projection = arrayOf(
                 MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DATE_TAKEN,
                 MediaStore.Video.Media.DATE_ADDED,
                 MediaStore.Video.Media.DURATION,
             )
@@ -358,25 +368,26 @@ private suspend fun queryDeviceGallery(context: Context, limit: Int): List<Devic
                 "${MediaStore.Video.Media.DATE_ADDED} DESC",
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+                val takenCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_TAKEN)
+                val addedCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
                 val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-                var count = 0
-                while (cursor.moveToNext() && count < limit / 2) {
+                while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
-                    val date = cursor.getLong(dateCol)
+                    val takenMs = if (takenCol >= 0 && !cursor.isNull(takenCol)) cursor.getLong(takenCol) else 0L
+                    val addedSec = cursor.getLong(addedCol)
+                    val sortKey = if (takenMs > 0L) takenMs / 1000L else addedSec
                     val dur = cursor.getLong(durCol)
                     result.add(
                         DeviceGalleryEntry(
                             uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id),
                             mediaType = MediaType.VIDEO,
-                            dateAddedSec = date,
+                            dateAddedSec = sortKey,
                             durationMs = dur,
                         ),
                     )
-                    count++
                 }
             }
         }
 
-        result.sortedByDescending { it.dateAddedSec }.take(limit)
+        result.sortedByDescending { it.dateAddedSec }
     }
