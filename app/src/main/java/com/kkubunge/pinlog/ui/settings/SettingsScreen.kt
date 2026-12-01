@@ -205,37 +205,12 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "다녀온 시·군 영역 색칠하기",
+                                text = "지도 핀 아래 장소명 표시",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "핀이 찍힌 시·군의 행정구역을 지도 위에 민트색으로 채워줍니다.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = settings.mapColorVisitedRegions,
-                            onCheckedChange = onToggleColorVisited,
-                        )
-                    }
-
-                    HorizontalDivider()
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "지도 핀 아래 시·군 이름 표시",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "끄면 확대했을 때만 시·군 이름 라벨이 나타납니다.",
+                                text = "끄면 확대했을 때만 장소명 라벨이 나타납니다.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

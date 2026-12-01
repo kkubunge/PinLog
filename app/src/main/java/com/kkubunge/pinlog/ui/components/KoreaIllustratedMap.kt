@@ -256,29 +256,7 @@ fun KoreaIllustratedMap(
                 }
             }
 
-            // 3단계: 방문한 시·군 영역 색칠(옵션)
-            if (colorVisitedRegions) {
-                summaries.forEach { summary ->
-                    val isSelected = summary.region.id == selectedRegionId
-                    val regionColor = when {
-                        isSelected -> CoralPin.copy(alpha = 0.52f)
-                        summary.visitCount >= 3 -> MintVisited.copy(alpha = if (darkTheme) 0.52f else 0.56f)
-                        else -> MintVisited.copy(alpha = if (darkTheme) 0.38f else 0.36f)
-                    }
-                    val borderColor = if (isSelected) CoralPin else DeepTeal.copy(alpha = 0.65f)
-                    summary.region.polygons.forEach { ring ->
-                        val path = buildRingPath(ring, ::toScreen)
-                        drawPath(path, color = regionColor)
-                        drawPath(
-                            path,
-                            color = borderColor,
-                            style = Stroke(width = if (isSelected) 2.2f else 1.2f, join = StrokeJoin.Round),
-                        )
-                    }
-                }
-            }
-
-            // 4단계: 시·도 경계선 및 해안선 테두리
+            // 3단계: 시·도 경계선 및 해안선 테두리 (방문 지역 음영 없이 깔끔한 일러스트 유지)
             provinces.forEach { province ->
                 province.polygons.forEach { ring ->
                     val path = buildRingPath(ring, ::toScreen)
@@ -520,6 +498,30 @@ private val visitPinPalette = listOf(
     Color(0xFF8B5CF6), // 5회+: + 로열 퍼플
 )
 
+private enum class MapMarkerShape {
+    PIN,
+    MOUNTAIN,
+    ISLAND,
+    CAMPING,
+    GOLF,
+}
+
+private fun resolveMarkerShape(summary: RegionSummary): MapMarkerShape {
+    val latestTags = summary.logs.firstOrNull()?.tags.orEmpty()
+    if (latestTags.any { it.contains("골프") }) return MapMarkerShape.GOLF
+    if (latestTags.any { it.contains("캠핑") }) return MapMarkerShape.CAMPING
+
+    val allTags = summary.logs.flatMap { it.tags }
+    if (allTags.any { it.contains("골프") }) return MapMarkerShape.GOLF
+    if (allTags.any { it.contains("캠핑") }) return MapMarkerShape.CAMPING
+
+    return when (summary.region.category) {
+        RegionCategory.ISLAND -> MapMarkerShape.ISLAND
+        RegionCategory.MOUNTAIN -> MapMarkerShape.MOUNTAIN
+        RegionCategory.SI_GUN -> MapMarkerShape.PIN
+    }
+}
+
 @Composable
 private fun RegionPinLabel(
     summary: RegionSummary,
@@ -529,7 +531,7 @@ private fun RegionPinLabel(
     onClick: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val containerWidthDp = 92.dp
+    val containerWidthDp = 108.dp
     val boxHalfWidthPx = with(density) { (containerWidthDp / 2f).toPx() }
     val topOffsetPx = with(density) { 2.dp.toPx() }
 
@@ -548,10 +550,15 @@ private fun RegionPinLabel(
         darkTheme -> Color(0xFFEAF2F8)
         else -> Color(0xFF1F2A33)
     }
+    val placeName = summary.logs
+        .firstOrNull { it.placeTitle.isNotBlank() }
+        ?.placeTitle
+        ?.trim()
+        ?: summary.region.shortLabel
     val labelText = if (summary.visitCount > 1) {
-        "${summary.region.shortLabel} · ${summary.visitCount}"
+        "$placeName · ${summary.visitCount}"
     } else {
-        summary.region.shortLabel
+        placeName
     }
 
     Box(
@@ -600,17 +607,21 @@ private fun RegionPinHead(
 ) {
     val density = LocalDensity.current
     val scale by animateFloatAsState(targetValue = if (isSelected) 1.26f else 1.0f, label = "pinScale")
-    val category = summary.region.category
+    val markerShape = remember(summary) { resolveMarkerShape(summary) }
 
-    val markerWidthDp = when (category) {
-        RegionCategory.SI_GUN -> 19.dp * scale
-        RegionCategory.MOUNTAIN -> 25.dp * scale
-        RegionCategory.ISLAND -> 27.dp * scale
+    val markerWidthDp = when (markerShape) {
+        MapMarkerShape.PIN -> 19.dp * scale
+        MapMarkerShape.MOUNTAIN -> 25.dp * scale
+        MapMarkerShape.ISLAND -> 27.dp * scale
+        MapMarkerShape.CAMPING -> 26.dp * scale
+        MapMarkerShape.GOLF -> 25.dp * scale
     }
-    val markerHeightDp = when (category) {
-        RegionCategory.SI_GUN -> 25.dp * scale
-        RegionCategory.MOUNTAIN -> 21.dp * scale
-        RegionCategory.ISLAND -> 26.dp * scale
+    val markerHeightDp = when (markerShape) {
+        MapMarkerShape.PIN -> 25.dp * scale
+        MapMarkerShape.MOUNTAIN -> 21.dp * scale
+        MapMarkerShape.ISLAND -> 26.dp * scale
+        MapMarkerShape.CAMPING -> 23.dp * scale
+        MapMarkerShape.GOLF -> 26.dp * scale
     }
     val touchWidthDp = 34.dp
     val boxHalfWidthPx = with(density) { (touchWidthDp / 2f).toPx() }
@@ -636,7 +647,7 @@ private fun RegionPinHead(
                 onClick = onClick,
             ),
     ) {
-        // 카테고리별 모양(시·군=핀포인트, 산=쌍봉우리 산, 섬=바다 위 섬) + 방문 횟수별 1~5색 채색
+        // 테마·카테고리별 모양(핀포인트 / 산 / 야자수 섬 / 캠핑 텐트 / 골프 깃발) + 방문 횟수별 1~5색 채색
         Canvas(
             modifier = Modifier.size(width = markerWidthDp, height = markerHeightDp + 3.dp),
         ) {
@@ -645,15 +656,15 @@ private fun RegionPinHead(
             val cx = w / 2f
 
             // 바닥 타원 그림자
-            val shadowW = if (category == RegionCategory.SI_GUN) w * 0.52f else w * 0.72f
+            val shadowW = if (markerShape == MapMarkerShape.PIN) w * 0.52f else w * 0.72f
             drawOval(
                 color = Color.Black.copy(alpha = if (darkTheme) 0.42f else 0.22f),
                 topLeft = Offset(cx - shadowW / 2f, h - 1.2.dp.toPx()),
                 size = Size(shadowW, 3.6.dp.toPx()),
             )
 
-            val shapePath = when (category) {
-                RegionCategory.SI_GUN -> Path().apply {
+            val shapePath = when (markerShape) {
+                MapMarkerShape.PIN -> Path().apply {
                     // 클래식 물방울 핀포인트
                     moveTo(cx, h)
                     cubicTo(cx - w * 0.08f, h * 0.72f, w * 0.04f, h * 0.56f, w * 0.04f, h * 0.36f)
@@ -663,8 +674,8 @@ private fun RegionPinHead(
                     close()
                 }
 
-                RegionCategory.MOUNTAIN -> Path().apply {
-                    // 쌍봉우리 산 실루엣 (주봉 + 보조봉)
+                MapMarkerShape.MOUNTAIN -> Path().apply {
+                    // 쌍봉우리 산 실루엣
                     moveTo(w * 0.06f, h * 0.92f)
                     lineTo(w * 0.39f, h * 0.12f)
                     lineTo(w * 0.61f, h * 0.60f)
@@ -673,13 +684,97 @@ private fun RegionPinHead(
                     close()
                 }
 
-                RegionCategory.ISLAND -> Path().apply {
-                    // 바다 위로 볼록 솟은 모래섬 언덕 (하단 60%~85% 구간)
+                MapMarkerShape.ISLAND -> Path().apply {
+                    // 바다 위로 볼록 솟은 모래섬 언덕
                     moveTo(w * 0.12f, h * 0.83f)
                     cubicTo(w * 0.16f, h * 0.62f, w * 0.34f, h * 0.56f, cx, h * 0.56f)
                     cubicTo(w * 0.66f, h * 0.56f, w * 0.84f, h * 0.62f, w * 0.88f, h * 0.83f)
                     close()
                 }
+
+                MapMarkerShape.CAMPING -> Path().apply {
+                    // A-프레임 캠핑 텐트 본체
+                    moveTo(w * 0.08f, h * 0.92f)
+                    lineTo(cx, h * 0.16f)
+                    lineTo(w * 0.92f, h * 0.92f)
+                    close()
+                }
+
+                MapMarkerShape.GOLF -> Path().apply {
+                    // 골프 깃발 삼각형 본체 (방문 횟수 1~5색으로 채색)
+                    moveTo(w * 0.42f, h * 0.08f)
+                    lineTo(w * 0.90f, h * 0.27f)
+                    lineTo(w * 0.42f, h * 0.46f)
+                    close()
+                }
+            }
+
+            // 골프장일 때는 그린 잔디 언덕과 깃대를 먼저 그린다
+            if (markerShape == MapMarkerShape.GOLF) {
+                // 초록 골프 그린 언덕
+                drawOval(
+                    color = Color.White,
+                    topLeft = Offset(w * 0.06f, h * 0.68f),
+                    size = Size(w * 0.88f, h * 0.28f),
+                )
+                drawOval(
+                    color = Color(0xFF16A34A),
+                    topLeft = Offset(w * 0.10f, h * 0.71f),
+                    size = Size(w * 0.80f, h * 0.22f),
+                )
+                // 홀컵
+                drawOval(
+                    color = Color(0xFF0F291E),
+                    topLeft = Offset(w * 0.33f, h * 0.78f),
+                    size = Size(w * 0.18f, h * 0.08f),
+                )
+                // 깃대 (흰색 테두리 + 다크 폴)
+                drawLine(
+                    color = Color.White,
+                    start = Offset(w * 0.42f, h * 0.82f),
+                    end = Offset(w * 0.42f, h * 0.08f),
+                    strokeWidth = 3.2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = Color(0xFF334155),
+                    start = Offset(w * 0.42f, h * 0.82f),
+                    end = Offset(w * 0.42f, h * 0.08f),
+                    strokeWidth = 1.6.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // 캠핑장일 때는 텐트 꼭대기 교차 폴대(X)를 먼저 그린다
+            if (markerShape == MapMarkerShape.CAMPING) {
+                drawLine(
+                    color = Color.White,
+                    start = Offset(cx - w * 0.09f, h * 0.04f),
+                    end = Offset(cx + w * 0.09f, h * 0.26f),
+                    strokeWidth = 2.6.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = Color.White,
+                    start = Offset(cx + w * 0.09f, h * 0.04f),
+                    end = Offset(cx - w * 0.09f, h * 0.26f),
+                    strokeWidth = 2.6.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = Color(0xFF78350F),
+                    start = Offset(cx - w * 0.09f, h * 0.04f),
+                    end = Offset(cx + w * 0.09f, h * 0.26f),
+                    strokeWidth = 1.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = Color(0xFF78350F),
+                    start = Offset(cx + w * 0.09f, h * 0.04f),
+                    end = Offset(cx - w * 0.09f, h * 0.26f),
+                    strokeWidth = 1.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
             }
 
             // 본체 내부를 방문 횟수(1~5)만큼의 컬러 밴드로 균등 채색
@@ -692,7 +787,6 @@ private fun RegionPinHead(
                         size = Size(bandWidth + 0.6f, h),
                     )
                 }
-                // 입체감을 살리는 상단 광택 & 하단 음영 오버레이
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -722,10 +816,9 @@ private fun RegionPinHead(
                 style = Stroke(width = 1.25.dp.toPx(), join = StrokeJoin.Round),
             )
 
-            // 카테고리별 포인트 디테일
-            when (category) {
-                RegionCategory.SI_GUN -> {
-                    // 핀 헤드 중앙의 작은 흰색 포인트 홀
+            // 모양별 포인트 디테일
+            when (markerShape) {
+                MapMarkerShape.PIN -> {
                     drawCircle(
                         color = Color.White,
                         radius = w * 0.16f,
@@ -733,8 +826,7 @@ private fun RegionPinHead(
                     )
                 }
 
-                RegionCategory.MOUNTAIN -> {
-                    // 주봉우리 정상 흰색 설산(눈) 캡
+                MapMarkerShape.MOUNTAIN -> {
                     val snowCap = Path().apply {
                         moveTo(w * 0.39f, h * 0.14f)
                         lineTo(w * 0.29f, h * 0.38f)
@@ -747,11 +839,10 @@ private fun RegionPinHead(
                     drawPath(snowCap, color = Color.White.copy(alpha = 0.92f))
                 }
 
-                RegionCategory.ISLAND -> {
+                MapMarkerShape.ISLAND -> {
                     val crownX = w * 0.46f
                     val crownY = h * 0.28f
 
-                    // 1) 살짝 휘어진 야자수 줄기
                     val trunkPath = Path().apply {
                         moveTo(w * 0.45f, h * 0.62f)
                         quadraticTo(w * 0.40f, h * 0.45f, crownX - w * 0.03f, crownY)
@@ -766,30 +857,25 @@ private fun RegionPinHead(
                     )
                     drawPath(path = trunkPath, color = Color(0xFF9A5B25))
 
-                    // 2) 부채꼴 4갈래 야자수 잎사귀
                     val palmLeaves = listOf(
-                        // 좌상 잎
                         Path().apply {
                             moveTo(crownX, crownY)
                             quadraticTo(w * 0.28f, h * 0.06f, w * 0.12f, h * 0.20f)
                             quadraticTo(w * 0.30f, h * 0.22f, crownX, crownY + h * 0.04f)
                             close()
                         },
-                        // 좌하 잎
                         Path().apply {
                             moveTo(crownX, crownY + h * 0.02f)
                             quadraticTo(w * 0.24f, h * 0.26f, w * 0.14f, h * 0.45f)
                             quadraticTo(w * 0.32f, h * 0.36f, crownX + w * 0.01f, crownY + h * 0.06f)
                             close()
                         },
-                        // 우상 잎
                         Path().apply {
                             moveTo(crownX, crownY)
                             quadraticTo(w * 0.66f, h * 0.04f, w * 0.86f, h * 0.18f)
                             quadraticTo(w * 0.66f, h * 0.22f, crownX, crownY + h * 0.04f)
                             close()
                         },
-                        // 우하 잎
                         Path().apply {
                             moveTo(crownX, crownY + h * 0.02f)
                             quadraticTo(w * 0.72f, h * 0.24f, w * 0.84f, h * 0.42f)
@@ -806,7 +892,6 @@ private fun RegionPinHead(
                         drawPath(path = leaf, color = Color(0xFF16A34A))
                     }
 
-                    // 3) 섬 아래 물결 파도 라인
                     val wavePath = Path().apply {
                         moveTo(w * 0.04f, h * 0.89f)
                         quadraticTo(w * 0.19f, h * 0.80f, w * 0.34f, h * 0.89f)
@@ -822,6 +907,36 @@ private fun RegionPinHead(
                         path = wavePath,
                         color = Color(0xFF0284C7),
                         style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+
+                MapMarkerShape.CAMPING -> {
+                    // 텐트 중앙 출입구 삼각형
+                    val doorPath = Path().apply {
+                        moveTo(w * 0.34f, h * 0.92f)
+                        lineTo(cx, h * 0.50f)
+                        lineTo(w * 0.66f, h * 0.92f)
+                        close()
+                    }
+                    drawPath(doorPath, color = Color(0xFF1E293B).copy(alpha = 0.85f))
+                    drawPath(
+                        path = doorPath,
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = Stroke(width = 0.9.dp.toPx(), join = StrokeJoin.Round),
+                    )
+                }
+
+                MapMarkerShape.GOLF -> {
+                    // 그린 위 하얀 골프공
+                    drawCircle(
+                        color = Color(0xFF334155),
+                        radius = w * 0.105f,
+                        center = Offset(w * 0.69f, h * 0.77f),
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = w * 0.085f,
+                        center = Offset(w * 0.69f, h * 0.77f),
                     )
                 }
             }

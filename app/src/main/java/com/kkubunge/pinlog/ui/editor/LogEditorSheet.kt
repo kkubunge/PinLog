@@ -97,7 +97,7 @@ import java.io.File
 import java.util.UUID
 
 private const val MAX_MEDIA_ITEMS = 20
-private val presetTags = listOf("바다", "산", "맛집", "카페", "캠핑", "가족여행", "혼여행", "야경", "드라이브")
+private val presetTags = listOf("캠핑", "골프", "바다", "산", "맛집", "카페", "가족여행", "혼여행", "야경", "드라이브")
 
 /**
  * 사진·동영상 업로드 시 GPS를 자동 분석하여 시/군을 작성하고 여행 기록을 저장하는 시트.
