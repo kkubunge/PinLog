@@ -605,12 +605,12 @@ private fun RegionPinHead(
     val markerWidthDp = when (category) {
         RegionCategory.SI_GUN -> 19.dp * scale
         RegionCategory.MOUNTAIN -> 25.dp * scale
-        RegionCategory.ISLAND -> 25.dp * scale
+        RegionCategory.ISLAND -> 27.dp * scale
     }
     val markerHeightDp = when (category) {
         RegionCategory.SI_GUN -> 25.dp * scale
         RegionCategory.MOUNTAIN -> 21.dp * scale
-        RegionCategory.ISLAND -> 21.dp * scale
+        RegionCategory.ISLAND -> 26.dp * scale
     }
     val touchWidthDp = 34.dp
     val boxHalfWidthPx = with(density) { (touchWidthDp / 2f).toPx() }
@@ -674,10 +674,10 @@ private fun RegionPinHead(
                 }
 
                 RegionCategory.ISLAND -> Path().apply {
-                    // 바다 위로 볼록 솟은 섬 언덕 실루엣
-                    moveTo(w * 0.06f, h * 0.76f)
-                    cubicTo(w * 0.12f, h * 0.34f, w * 0.30f, h * 0.18f, cx, h * 0.18f)
-                    cubicTo(w * 0.70f, h * 0.18f, w * 0.88f, h * 0.34f, w * 0.94f, h * 0.76f)
+                    // 바다 위로 볼록 솟은 모래섬 언덕 (하단 60%~85% 구간)
+                    moveTo(w * 0.12f, h * 0.83f)
+                    cubicTo(w * 0.16f, h * 0.62f, w * 0.34f, h * 0.56f, cx, h * 0.56f)
+                    cubicTo(w * 0.66f, h * 0.56f, w * 0.84f, h * 0.62f, w * 0.88f, h * 0.83f)
                     close()
                 }
             }
@@ -748,22 +748,80 @@ private fun RegionPinHead(
                 }
 
                 RegionCategory.ISLAND -> {
-                    // 섬 아래 물결 파도 라인 (2단 부드러운 웨이브)
+                    val crownX = w * 0.46f
+                    val crownY = h * 0.28f
+
+                    // 1) 살짝 휘어진 야자수 줄기
+                    val trunkPath = Path().apply {
+                        moveTo(w * 0.45f, h * 0.62f)
+                        quadraticTo(w * 0.40f, h * 0.45f, crownX - w * 0.03f, crownY)
+                        lineTo(crownX + w * 0.04f, crownY)
+                        quadraticTo(w * 0.48f, h * 0.45f, w * 0.54f, h * 0.62f)
+                        close()
+                    }
+                    drawPath(
+                        path = trunkPath,
+                        color = Color.White,
+                        style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round),
+                    )
+                    drawPath(path = trunkPath, color = Color(0xFF9A5B25))
+
+                    // 2) 부채꼴 4갈래 야자수 잎사귀
+                    val palmLeaves = listOf(
+                        // 좌상 잎
+                        Path().apply {
+                            moveTo(crownX, crownY)
+                            quadraticTo(w * 0.28f, h * 0.06f, w * 0.12f, h * 0.20f)
+                            quadraticTo(w * 0.30f, h * 0.22f, crownX, crownY + h * 0.04f)
+                            close()
+                        },
+                        // 좌하 잎
+                        Path().apply {
+                            moveTo(crownX, crownY + h * 0.02f)
+                            quadraticTo(w * 0.24f, h * 0.26f, w * 0.14f, h * 0.45f)
+                            quadraticTo(w * 0.32f, h * 0.36f, crownX + w * 0.01f, crownY + h * 0.06f)
+                            close()
+                        },
+                        // 우상 잎
+                        Path().apply {
+                            moveTo(crownX, crownY)
+                            quadraticTo(w * 0.66f, h * 0.04f, w * 0.86f, h * 0.18f)
+                            quadraticTo(w * 0.66f, h * 0.22f, crownX, crownY + h * 0.04f)
+                            close()
+                        },
+                        // 우하 잎
+                        Path().apply {
+                            moveTo(crownX, crownY + h * 0.02f)
+                            quadraticTo(w * 0.72f, h * 0.24f, w * 0.84f, h * 0.42f)
+                            quadraticTo(w * 0.64f, h * 0.35f, crownX - w * 0.01f, crownY + h * 0.06f)
+                            close()
+                        },
+                    )
+                    palmLeaves.forEach { leaf ->
+                        drawPath(
+                            path = leaf,
+                            color = Color.White,
+                            style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round),
+                        )
+                        drawPath(path = leaf, color = Color(0xFF16A34A))
+                    }
+
+                    // 3) 섬 아래 물결 파도 라인
                     val wavePath = Path().apply {
-                        moveTo(w * 0.04f, h * 0.88f)
-                        quadraticTo(w * 0.20f, h * 0.78f, w * 0.35f, h * 0.88f)
-                        quadraticTo(w * 0.50f, h * 0.98f, w * 0.65f, h * 0.88f)
-                        quadraticTo(w * 0.80f, h * 0.78f, w * 0.96f, h * 0.88f)
+                        moveTo(w * 0.04f, h * 0.89f)
+                        quadraticTo(w * 0.19f, h * 0.80f, w * 0.34f, h * 0.89f)
+                        quadraticTo(w * 0.50f, h * 0.98f, w * 0.66f, h * 0.89f)
+                        quadraticTo(w * 0.81f, h * 0.80f, w * 0.96f, h * 0.89f)
                     }
                     drawPath(
                         path = wavePath,
-                        color = Color(0xFF0284C7),
-                        style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round),
+                        color = Color.White,
+                        style = Stroke(width = 3.0.dp.toPx(), cap = StrokeCap.Round),
                     )
                     drawPath(
                         path = wavePath,
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round),
+                        color = Color(0xFF0284C7),
+                        style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round),
                     )
                 }
             }
