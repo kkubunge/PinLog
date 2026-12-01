@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.kkubunge.pinlog.model.KoreaProvince
 import com.kkubunge.pinlog.model.LatLngPoint
+import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.ui.theme.CoralPin
 import com.kkubunge.pinlog.ui.theme.DeepTeal
@@ -599,11 +600,21 @@ private fun RegionPinHead(
 ) {
     val density = LocalDensity.current
     val scale by animateFloatAsState(targetValue = if (isSelected) 1.26f else 1.0f, label = "pinScale")
-    val pinWidthDp = 19.dp * scale
-    val pinHeightDp = 25.dp * scale
-    val touchWidthDp = 32.dp
+    val category = summary.region.category
+
+    val markerWidthDp = when (category) {
+        RegionCategory.SI_GUN -> 19.dp * scale
+        RegionCategory.MOUNTAIN -> 25.dp * scale
+        RegionCategory.ISLAND -> 25.dp * scale
+    }
+    val markerHeightDp = when (category) {
+        RegionCategory.SI_GUN -> 25.dp * scale
+        RegionCategory.MOUNTAIN -> 21.dp * scale
+        RegionCategory.ISLAND -> 21.dp * scale
+    }
+    val touchWidthDp = 34.dp
     val boxHalfWidthPx = with(density) { (touchWidthDp / 2f).toPx() }
-    val tipYOffsetPx = with(density) { (pinHeightDp + 2.dp).toPx() }
+    val tipYOffsetPx = with(density) { (markerHeightDp + 2.dp).toPx() }
 
     val colorTier = summary.visitCount.coerceIn(1, 5)
     val activeColors = visitPinPalette.take(colorTier)
@@ -618,56 +629,61 @@ private fun RegionPinHead(
                     y = (screenPos.y - tipYOffsetPx).roundToInt(),
                 )
             }
-            .size(width = touchWidthDp, height = pinHeightDp + 4.dp)
+            .size(width = touchWidthDp, height = markerHeightDp + 4.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             ),
     ) {
-        // 방문 횟수(1~5+)에 따라 1색~5색으로 분할 채색되는 물방울(Teardrop) 지도 핀
+        // 카테고리별 모양(시·군=핀포인트, 산=쌍봉우리 산, 섬=바다 위 섬) + 방문 횟수별 1~5색 채색
         Canvas(
-            modifier = Modifier.size(width = pinWidthDp, height = pinHeightDp + 3.dp),
+            modifier = Modifier.size(width = markerWidthDp, height = markerHeightDp + 3.dp),
         ) {
             val w = size.width
             val h = size.height - 3.dp.toPx()
             val cx = w / 2f
 
             // 바닥 타원 그림자
+            val shadowW = if (category == RegionCategory.SI_GUN) w * 0.52f else w * 0.72f
             drawOval(
-                color = Color.Black.copy(alpha = if (darkTheme) 0.40f else 0.22f),
-                topLeft = Offset(cx - w * 0.26f, h - 1.2.dp.toPx()),
-                size = Size(w * 0.52f, 3.6.dp.toPx()),
+                color = Color.Black.copy(alpha = if (darkTheme) 0.42f else 0.22f),
+                topLeft = Offset(cx - shadowW / 2f, h - 1.2.dp.toPx()),
+                size = Size(shadowW, 3.6.dp.toPx()),
             )
 
-            // 물방울 핀 본체 경로
-            val pinPath = Path().apply {
-                moveTo(cx, h)
-                cubicTo(
-                    cx - w * 0.08f, h * 0.72f,
-                    w * 0.04f, h * 0.56f,
-                    w * 0.04f, h * 0.36f,
-                )
-                cubicTo(
-                    w * 0.04f, h * 0.14f,
-                    w * 0.24f, h * 0.02f,
-                    cx, h * 0.02f,
-                )
-                cubicTo(
-                    w * 0.76f, h * 0.02f,
-                    w * 0.96f, h * 0.14f,
-                    w * 0.96f, h * 0.36f,
-                )
-                cubicTo(
-                    w * 0.96f, h * 0.56f,
-                    cx + w * 0.08f, h * 0.72f,
-                    cx, h,
-                )
-                close()
+            val shapePath = when (category) {
+                RegionCategory.SI_GUN -> Path().apply {
+                    // 클래식 물방울 핀포인트
+                    moveTo(cx, h)
+                    cubicTo(cx - w * 0.08f, h * 0.72f, w * 0.04f, h * 0.56f, w * 0.04f, h * 0.36f)
+                    cubicTo(w * 0.04f, h * 0.14f, w * 0.24f, h * 0.02f, cx, h * 0.02f)
+                    cubicTo(w * 0.76f, h * 0.02f, w * 0.96f, h * 0.14f, w * 0.96f, h * 0.36f)
+                    cubicTo(w * 0.96f, h * 0.56f, cx + w * 0.08f, h * 0.72f, cx, h)
+                    close()
+                }
+
+                RegionCategory.MOUNTAIN -> Path().apply {
+                    // 쌍봉우리 산 실루엣 (주봉 + 보조봉)
+                    moveTo(w * 0.06f, h * 0.92f)
+                    lineTo(w * 0.39f, h * 0.12f)
+                    lineTo(w * 0.61f, h * 0.60f)
+                    lineTo(w * 0.74f, h * 0.34f)
+                    lineTo(w * 0.95f, h * 0.92f)
+                    close()
+                }
+
+                RegionCategory.ISLAND -> Path().apply {
+                    // 바다 위로 볼록 솟은 섬 언덕 실루엣
+                    moveTo(w * 0.06f, h * 0.76f)
+                    cubicTo(w * 0.12f, h * 0.34f, w * 0.30f, h * 0.18f, cx, h * 0.18f)
+                    cubicTo(w * 0.70f, h * 0.18f, w * 0.88f, h * 0.34f, w * 0.94f, h * 0.76f)
+                    close()
+                }
             }
 
-            // 핀 내부를 방문 횟수(1~5)만큼의 컬러 밴드로 균등 채색
-            clipPath(pinPath) {
+            // 본체 내부를 방문 횟수(1~5)만큼의 컬러 밴드로 균등 채색
+            clipPath(shapePath) {
                 val bandWidth = w / activeColors.size.toFloat()
                 activeColors.forEachIndexed { idx, bandColor ->
                     drawRect(
@@ -676,7 +692,7 @@ private fun RegionPinHead(
                         size = Size(bandWidth + 0.6f, h),
                     )
                 }
-                // 입체감을 살리는 은은한 상단 광택 & 하단 음영 오버레이
+                // 입체감을 살리는 상단 광택 & 하단 음영 오버레이
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -695,23 +711,62 @@ private fun RegionPinHead(
             // 선택 강조 외곽 링 + 깔끔한 흰색 테두리
             if (isSelected) {
                 drawPath(
-                    path = pinPath,
-                    color = DeepTeal.copy(alpha = 0.85f),
+                    path = shapePath,
+                    color = DeepTeal.copy(alpha = 0.88f),
                     style = Stroke(width = 2.6.dp.toPx(), join = StrokeJoin.Round),
                 )
             }
             drawPath(
-                path = pinPath,
+                path = shapePath,
                 color = Color.White.copy(alpha = 0.96f),
                 style = Stroke(width = 1.25.dp.toPx(), join = StrokeJoin.Round),
             )
 
-            // 핀 헤드 중앙의 작은 흰색 포인트 홀
-            drawCircle(
-                color = Color.White,
-                radius = w * 0.16f,
-                center = Offset(cx, h * 0.36f),
-            )
+            // 카테고리별 포인트 디테일
+            when (category) {
+                RegionCategory.SI_GUN -> {
+                    // 핀 헤드 중앙의 작은 흰색 포인트 홀
+                    drawCircle(
+                        color = Color.White,
+                        radius = w * 0.16f,
+                        center = Offset(cx, h * 0.36f),
+                    )
+                }
+
+                RegionCategory.MOUNTAIN -> {
+                    // 주봉우리 정상 흰색 설산(눈) 캡
+                    val snowCap = Path().apply {
+                        moveTo(w * 0.39f, h * 0.14f)
+                        lineTo(w * 0.29f, h * 0.38f)
+                        lineTo(w * 0.35f, h * 0.34f)
+                        lineTo(w * 0.39f, h * 0.40f)
+                        lineTo(w * 0.43f, h * 0.34f)
+                        lineTo(w * 0.48f, h * 0.38f)
+                        close()
+                    }
+                    drawPath(snowCap, color = Color.White.copy(alpha = 0.92f))
+                }
+
+                RegionCategory.ISLAND -> {
+                    // 섬 아래 물결 파도 라인 (2단 부드러운 웨이브)
+                    val wavePath = Path().apply {
+                        moveTo(w * 0.04f, h * 0.88f)
+                        quadraticTo(w * 0.20f, h * 0.78f, w * 0.35f, h * 0.88f)
+                        quadraticTo(w * 0.50f, h * 0.98f, w * 0.65f, h * 0.88f)
+                        quadraticTo(w * 0.80f, h * 0.78f, w * 0.96f, h * 0.88f)
+                    }
+                    drawPath(
+                        path = wavePath,
+                        color = Color(0xFF0284C7),
+                        style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                    drawPath(
+                        path = wavePath,
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+            }
         }
     }
 }
