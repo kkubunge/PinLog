@@ -24,7 +24,11 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 sealed class AutoScanUiState {
-    data class Idle(val lastRun: AutoScanRunSummary?) : AutoScanUiState()
+    data class Idle(
+        val lastRun: AutoScanRunSummary?,
+        /** 수동 스캔 날짜 커서 (빈 값이면 다음 수동 스캔은 오늘부터) */
+        val manualCursorEndDate: String = "",
+    ) : AutoScanUiState()
     data class Scanning(val message: String, val processed: Int, val total: Int) : AutoScanUiState()
 }
 
@@ -34,6 +38,14 @@ private data class RawMediaCandidate(
     val mediaType: MediaType,
     val fallbackMillis: Long,
     val durationMs: Long?,
+)
+
+private data class RawQueryResult(
+    val candidates: List<RawMediaCandidate>,
+    /** 1회 처리 상한(MAX_SCAN_CANDIDATES_PER_RUN)을 넘어 일부만 반환했는지 여부 */
+    val truncated: Boolean,
+    /** 조회한 전체 미디어 중 가장 오래된 촬영/추가 시각 (처리 여부·필터와 무관), 미디어가 없으면 null */
+    val oldestMediaMillis: Long?,
 )
 
 /**
@@ -48,16 +60,28 @@ class GalleryAutoScanEngine(
     private val regionResolver = KoreaRegionResolver(appContext, repository.catalog)
     private val scanMutex = Mutex()
 
-    private val _uiState = MutableStateFlow<AutoScanUiState>(
-        AutoScanUiState.Idle(stateStore.getLastRun()),
-    )
+    private val _uiState = MutableStateFlow<AutoScanUiState>(idleState(stateStore.getLastRun()))
     val uiState: StateFlow<AutoScanUiState> = _uiState.asStateFlow()
+
+    private fun idleState(summary: AutoScanRunSummary?): AutoScanUiState.Idle =
+        AutoScanUiState.Idle(summary, stateStore.getManualCursorEndDate())
 
     fun clearProcessedHistory() {
         stateStore.clearProcessedHistory()
-        _uiState.value = AutoScanUiState.Idle(stateStore.getLastRun())
+        _uiState.value = idleState(stateStore.getLastRun())
     }
 
+    /** 수동 스캔 날짜 커서만 오늘로 되돌린다 (처리 완료 키는 유지하므로 새 사진만 추가된다). */
+    fun resetManualCursor() {
+        if (_uiState.value is AutoScanUiState.Scanning) return
+        stateStore.setManualCursorEndDate("")
+        _uiState.value = idleState(stateStore.getLastRun())
+    }
+
+    /**
+     * @param isManual true(지금 바로 스캔)면 기간 설정 N일을 날짜 구간 단위로 스캔하고 끝나면 커서를 이전 N일로 옮긴다.
+     *                 false(예약 자동 스캔)면 지금부터 최근 N일의 새 사진만 확인한다(커서 미사용).
+     */
     suspend fun runScan(isManual: Boolean): AutoScanRunSummary = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (!scanMutex.tryLock()) {
@@ -77,6 +101,12 @@ class GalleryAutoScanEngine(
 
         try {
             val settings = repository.database.value.settings.autoScan
+            val previousCursor = stateStore.getManualCursorEndDate()
+            val manualWindow = if (isManual) {
+                ManualScanWindowPlanner.computeWindow(settings.lookback.days, previousCursor, now)
+            } else {
+                null
+            }
             if (!hasImageGalleryPermission(appContext)) {
                 val summary = AutoScanRunSummary(
                     ranAtMillis = now,
@@ -91,11 +121,16 @@ class GalleryAutoScanEngine(
                     errorMessage = "갤러리 읽기 권한이 없어 스캔하지 못했습니다.",
                 )
                 stateStore.recordRun(emptyList(), summary)
-                _uiState.value = AutoScanUiState.Idle(summary)
+                _uiState.value = idleState(summary)
                 return@withContext summary
             }
 
-            _uiState.value = AutoScanUiState.Scanning("갤러리 미디어 목록을 불러오는 중...", 0, 0)
+            _uiState.value = AutoScanUiState.Scanning(
+                manualWindow?.let { "${it.label} 갤러리 미디어 목록을 불러오는 중..." }
+                    ?: "갤러리 미디어 목록을 불러오는 중...",
+                0,
+                0,
+            )
 
             val existingKeysFromLogs = repository.database.value.logs
                 .asSequence()
@@ -105,7 +140,8 @@ class GalleryAutoScanEngine(
             val alreadyProcessedKeys = stateStore.getProcessedKeySet() + existingKeysFromLogs
             val excludedRegionSet = settings.excludedRegionIds.toHashSet()
 
-            val rawCandidates = queryRawCandidates(settings, alreadyProcessedKeys, now)
+            val queryResult = queryRawCandidates(settings, alreadyProcessedKeys, now, manualWindow)
+            val rawCandidates = queryResult.candidates
             val matchedCandidates = mutableListOf<ScannedMediaCandidate>()
             val nonMatchedProcessedKeys = mutableListOf<String>()
             var skippedNoGpsOrForeign = 0
@@ -287,9 +323,24 @@ class GalleryAutoScanEngine(
                 skippedExcludedRegionCount = skippedExcluded,
                 regionNames = touchedRegionNames.toList(),
                 errorMessage = null,
+                scanRangeLabel = manualWindow?.label,
+                truncated = queryResult.truncated,
+                reachedOldest = manualWindow != null && !queryResult.truncated &&
+                    ManualScanWindowPlanner.hasReachedOldest(manualWindow, queryResult.oldestMediaMillis),
             )
-            stateStore.recordRun(processedKeysToCommit, summary)
-            _uiState.value = AutoScanUiState.Idle(summary)
+            val nextCursor = if (manualWindow != null) {
+                ManualScanWindowPlanner.nextCursorAfterScan(
+                    window = manualWindow,
+                    previousCursor = previousCursor,
+                    truncated = queryResult.truncated,
+                    oldestMediaMillis = queryResult.oldestMediaMillis,
+                )
+            } else {
+                // 예약 자동 스캔은 커서를 건드리지 않는다 (실행 중 변경된 값도 그대로 보존)
+                stateStore.getManualCursorEndDate()
+            }
+            stateStore.recordRun(processedKeysToCommit, summary, nextCursor)
+            _uiState.value = idleState(summary)
 
             if (!isManual && settings.notifyOnAutoImport && (createdCount + updatedCount) > 0) {
                 AutoScanNotifier.showImportNotification(appContext, summary)
@@ -308,8 +359,9 @@ class GalleryAutoScanEngine(
                 skippedExcludedRegionCount = 0,
                 errorMessage = t.message ?: "자동 스캔 중 알 수 없는 오류가 발생했습니다.",
             )
+            // 실패한 구간은 커서를 옮기지 않아 다음 수동 실행 때 같은 구간을 다시 스캔한다.
             stateStore.recordRun(emptyList(), summary)
-            _uiState.value = AutoScanUiState.Idle(summary)
+            _uiState.value = idleState(summary)
             summary
         } finally {
             scanMutex.unlock()
@@ -320,10 +372,20 @@ class GalleryAutoScanEngine(
         settings: AutoScanSettings,
         alreadyProcessedKeys: Set<String>,
         nowMillis: Long,
-    ): List<RawMediaCandidate> {
-        val cutoffMs = settings.lookback.days?.let { days ->
+        manualWindow: ManualScanWindowPlanner.ScanWindow?,
+    ): RawQueryResult {
+        // 수동 날짜 구간이면 [구간 시작 00:00, 구간 끝 다음 날 00:00), 아니면 기존처럼 지금부터 최근 N일
+        val cutoffMs = manualWindow?.startMillis ?: settings.lookback.days?.let { days ->
             nowMillis - days.toLong() * 24L * 60L * 60L * 1000L
         } ?: 0L
+        val upperExclusiveMs = manualWindow?.endExclusiveMillis ?: Long.MAX_VALUE
+        fun isInRange(effectiveMs: Long): Boolean =
+            !(cutoffMs > 0L && effectiveMs < cutoffMs) && effectiveMs < upperExclusiveMs
+
+        var oldestMediaMs = Long.MAX_VALUE
+        fun trackOldest(effectiveMs: Long) {
+            if (effectiveMs > 0L && effectiveMs < oldestMediaMs) oldestMediaMs = effectiveMs
+        }
         val results = ArrayList<RawMediaCandidate>(256)
 
         // 1) 이미지 조회
@@ -359,12 +421,14 @@ class GalleryAutoScanEngine(
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val sourceKey = "IMG:$id"
-                    if (sourceKey in alreadyProcessedKeys) continue
 
                     val takenMs = if (takenCol >= 0 && !cursor.isNull(takenCol)) cursor.getLong(takenCol) else 0L
                     val addedSec = cursor.getLong(addedCol)
                     val effectiveMs = if (takenMs > 0L) takenMs else addedSec * 1000L
-                    if (cutoffMs > 0L && effectiveMs < cutoffMs) continue
+                    trackOldest(effectiveMs)
+
+                    if (sourceKey in alreadyProcessedKeys) continue
+                    if (!isInRange(effectiveMs)) continue
 
                     if (settings.excludeScreenshots) {
                         val bucket = if (bucketCol >= 0 && !cursor.isNull(bucketCol)) cursor.getString(bucketCol) else null
@@ -422,15 +486,18 @@ class GalleryAutoScanEngine(
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(idCol)
                         val sourceKey = "VID:$id"
+
+                        val takenMs = if (takenCol >= 0 && !cursor.isNull(takenCol)) cursor.getLong(takenCol) else 0L
+                        val addedSec = cursor.getLong(addedCol)
+                        val effectiveMs = if (takenMs > 0L) takenMs else addedSec * 1000L
+                        trackOldest(effectiveMs)
+
                         if (sourceKey in alreadyProcessedKeys) continue
 
                         val sizeBytes = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
                         if (sizeBytes !in 1L..MAX_VIDEO_SIZE_BYTES) continue
 
-                        val takenMs = if (takenCol >= 0 && !cursor.isNull(takenCol)) cursor.getLong(takenCol) else 0L
-                        val addedSec = cursor.getLong(addedCol)
-                        val effectiveMs = if (takenMs > 0L) takenMs else addedSec * 1000L
-                        if (cutoffMs > 0L && effectiveMs < cutoffMs) continue
+                        if (!isInRange(effectiveMs)) continue
 
                         if (settings.excludeScreenshots) {
                             val bucket = if (bucketCol >= 0 && !cursor.isNull(bucketCol)) cursor.getString(bucketCol) else null
@@ -453,9 +520,13 @@ class GalleryAutoScanEngine(
             }
         }
 
-        return results
-            .sortedByDescending { it.fallbackMillis }
-            .take(MAX_SCAN_CANDIDATES_PER_RUN)
+        return RawQueryResult(
+            candidates = results
+                .sortedByDescending { it.fallbackMillis }
+                .take(MAX_SCAN_CANDIDATES_PER_RUN),
+            truncated = results.size > MAX_SCAN_CANDIDATES_PER_RUN,
+            oldestMediaMillis = oldestMediaMs.takeIf { it != Long.MAX_VALUE },
+        )
     }
 
     private fun isScreenshotFolder(relativePath: String?, bucketName: String?): Boolean {

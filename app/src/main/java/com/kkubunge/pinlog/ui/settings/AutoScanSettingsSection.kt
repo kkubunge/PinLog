@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.kkubunge.pinlog.autoscan.AutoScanScheduleCalculator
 import com.kkubunge.pinlog.autoscan.AutoScanUiState
 import com.kkubunge.pinlog.autoscan.GalleryAutoScanEngine
+import com.kkubunge.pinlog.autoscan.ManualScanWindowPlanner
 import com.kkubunge.pinlog.data.KoreaMapCatalog
 import com.kkubunge.pinlog.model.AutoScanFrequency
 import com.kkubunge.pinlog.model.AutoScanLookback
@@ -109,6 +110,7 @@ fun AutoScanSettingsScreen(
     onUpdateSettings: (AutoScanSettings) -> Unit,
     onRunScanNow: () -> Unit,
     onResetHistory: () -> Unit,
+    onResetManualCursor: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -121,6 +123,12 @@ fun AutoScanSettingsScreen(
     val lastRun = when (autoScanState) {
         is AutoScanUiState.Idle -> autoScanState.lastRun
         is AutoScanUiState.Scanning -> null
+    }
+    val manualCursorEndDate = (autoScanState as? AutoScanUiState.Idle)?.manualCursorEndDate
+    val nextManualWindow = remember(settings.lookback, manualCursorEndDate) {
+        manualCursorEndDate?.let { cursor ->
+            ManualScanWindowPlanner.computeWindow(settings.lookback.days, cursor, System.currentTimeMillis())
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -636,6 +644,45 @@ fun AutoScanSettingsScreen(
                         fontWeight = FontWeight.Bold,
                     )
 
+                    if (manualCursorEndDate != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            ) {
+                                Text(
+                                    text = if (nextManualWindow != null) {
+                                        "다음 스캔 구간: ${nextManualWindow.label} (${nextManualWindow.dayCount}일)"
+                                    } else {
+                                        "다음 스캔: 전체 기간 중 아직 확인하지 않은 사진"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 8.dp),
+                                )
+                                if (nextManualWindow != null && manualCursorEndDate.isNotBlank()) {
+                                    TextButton(onClick = onResetManualCursor) {
+                                        Text("오늘부터 다시", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                        if (nextManualWindow != null) {
+                            Text(
+                                text = "누를 때마다 '스캔 대상 기간'만큼 이전 날짜로 이어서 스캔합니다. 오늘 새로 찍은 사진은 정기 자동 스캔이나 '오늘부터 다시'로 반영됩니다.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
                     Button(
                         onClick = { requestPermissionsOrRun(PendingPermissionAction.RUN_NOW) },
                         enabled = !isScanning,
@@ -721,7 +768,7 @@ fun AutoScanSettingsScreen(
             title = { Text("스캔 처리 이력 초기화") },
             text = {
                 Text(
-                    "이미 스캔 완료로 표시된 미디어 기록을 초기화합니다. 다음 스캔 때 대상 기간 내 사진을 다시 확인합니다. (이미 등록된 여행 기록에 포함된 사진은 중복 추가되지 않습니다.)",
+                    "이미 스캔 완료로 표시된 미디어 기록과 수동 스캔 날짜 구간을 초기화합니다. 다음 스캔은 오늘부터 대상 기간 내 사진을 다시 확인합니다. (이미 등록된 여행 기록에 포함된 사진은 중복 추가되지 않습니다.)",
                 )
             },
             confirmButton = {
@@ -788,6 +835,27 @@ private fun LastRunSummaryCard(summary: AutoScanRunSummary) {
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Bold,
         )
+        if (!summary.scanRangeLabel.isNullOrBlank()) {
+            Text(
+                text = "스캔 구간: ${summary.scanRangeLabel}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (summary.errorMessage.isNullOrBlank() && summary.truncated) {
+            Text(
+                text = "사진이 많아 이번에 일부만 처리했습니다. 다시 누르면 같은 구간을 이어서 스캔합니다.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (summary.errorMessage.isNullOrBlank() && summary.reachedOldest) {
+            Text(
+                text = "갤러리의 가장 오래된 사진까지 모두 스캔했습니다. 다음 스캔은 오늘부터 다시 시작합니다.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         if (!summary.errorMessage.isNullOrBlank()) {
             Text(
                 text = "오류: ${summary.errorMessage}",

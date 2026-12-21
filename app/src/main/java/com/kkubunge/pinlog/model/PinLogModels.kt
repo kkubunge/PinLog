@@ -89,6 +89,12 @@ data class AutoScanRunSummary(
     val skippedExcludedRegionCount: Int,
     val regionNames: List<String> = emptyList(),
     val errorMessage: String? = null,
+    /** 수동 날짜 구간 스캔일 때 스캔한 구간 (예: "2026-12-15 ~ 2026-12-21"), 전체 기간/자동 실행이면 null */
+    val scanRangeLabel: String? = null,
+    /** 대상이 많아 이번 실행에서 구간을 다 처리하지 못함 (다음 수동 실행 때 같은 구간을 이어서 처리) */
+    val truncated: Boolean = false,
+    /** 갤러리의 가장 오래된 미디어까지 수동 스캔을 마쳐 커서를 오늘로 되돌림 */
+    val reachedOldest: Boolean = false,
 )
 
 @Serializable

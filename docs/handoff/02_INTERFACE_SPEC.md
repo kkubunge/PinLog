@@ -16,7 +16,9 @@
 - **`PinLogSettings`**: `autoCheckUpdateOnLaunch=true`, `skippedUpdateVersionCode=0`, `mapColorVisitedRegions=true`, `showPinLabels=true`, `themeMode=AppThemeMode.SYSTEM` (`SYSTEM` / `LIGHT` / `DARK`), `autoScan=AutoScanSettings()`.
 - **`AutoScanSettings` & 자동 스캔 상태 파일**:
   - `enabled=false`, `frequency`(`DAILY`/`WEEKLY`), `dayOfWeek`(1=일~7=토), `hourOfDay=21`, `minute=0`, `lookback`(`DAYS_7`/`DAYS_30`/`DAYS_90`/`DAYS_365`/`ALL`), `maxMediaPerLog=10`(5/10/20, 절대 상한 20), `includeVideos=false`(켜면 50MB 이하 제한), `excludeScreenshots=true`, `excludedRegionIds`, `notifyOnAutoImport=true`.
-  - 별도 저장 파일: `appContext.filesDir/auto_scan_state.json` (`processedMediaKeys` 최근 30,000건 상한 + `lastRun: AutoScanRunSummary?`). 백업 JSON 비대화 방지 목적.
+  - 별도 저장 파일: `appContext.filesDir/auto_scan_state.json` (`processedMediaKeys` 최근 30,000건 상한 + `lastRun: AutoScanRunSummary?` + `manualCursorEndDate: String`). 백업 JSON 비대화 방지 목적.
+  - **수동 스캔 날짜 구간 (`ManualScanWindowPlanner`)**: `lookback.days`가 N이면 `[cursor-(N-1), cursor]`(KST `yyyy-MM-dd`, 커서 빈 값/미래/형식 오류 → 오늘)를 스캔. 정상 완료 시 커서 = 구간 시작 - 1일, 후보 1,500건 초과(`truncated`)·오류 시 커서 유지, 갤러리의 가장 오래된 미디어 도달 시 커서 `""`(오늘부터 재시작). `ALL`은 구간 없이 미처리 전체. 예약 자동 스캔(`isManual=false`)은 커서 미사용(지금부터 최근 N일).
+  - `AutoScanRunSummary` 추가 필드(기본값으로 레거시 호환): `scanRangeLabel: String?`, `truncated: Boolean`, `reachedOldest: Boolean`.
 - **여행 기간 계산 규격 (`TripDurationUtils`)**:
   - `calculateDays(startDate, endDate)`: `Asia/Seoul` 기준 일수 차이 `+ 1` (최소 1일, 1일=`"당일치기"`, N일=`"(N-1)박 N일"`).
   - `resolveLogDateRange(log)`: `endDate` 미지정 기존 기록도 `mediaItems.takenAtMillis` 최소~최대 날짜가 `visitDate`와 30일 이내면 자동 기간으로 반영.

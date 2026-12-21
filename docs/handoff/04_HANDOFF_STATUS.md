@@ -23,6 +23,7 @@
 | `v1.0.17`~`v1.0.18` (`2bf35c7`, `f82ba02`) | 시·군(핀), 산(쌍봉우리 설산), 섬(야자수+파도) 카테고리별 마커 디자인 적용 |
 | `v1.0.19`~`v1.0.20` (`73ab4ad`, `2d43cd3`) | `#캠핑`(텐트)·`#골프`(그린+깃발) 태그 전용 아이콘 추가, 해당 태그 마커만 세부 장소명 라벨 및 시·군 음영 제외 |
 | `v1.0.21` (`ed33205`) | 매일/매주 정해진 시간 갤러리 자동 스캔(WorkManager 체이닝)으로 섬·산·시·군 여행 기록 자동 등록·병합, 설정 내 `갤러리 자동 스캔` 서브 화면 (CI 15/15 테스트 통과) |
+| `v1.0.22` | 수동 "지금 바로 갤러리 스캔"에 날짜 커서 도입: 누를 때마다 이전 N일 구간으로 이어서 스캔(오늘 반복 스캔 해소), 다음 스캔 구간 표시·`오늘부터 다시` 버튼, 대량(1,500건 초과) 시 같은 구간 이어서 처리, 가장 오래된 사진 도달 시 오늘로 자동 복귀 |
 
 ## 2. 완료된 기능 범위
 - 17개 시·도 + 377개 시·군·섬·산 + 커스텀 지역 오프라인 벡터 지도(핀치 줌 0.85~6.5x, 팬, 더블탭 확대/리셋, 나침반).
@@ -45,12 +46,13 @@
 ```bash
 gradle testDebugUnitTest assembleDebug --stacktrace --no-daemon
 ```
-- **테스트 파일 4종 (총 15건 `@Test`)**:
+- **테스트 파일 5종 (총 19건 `@Test`)**:
   1. `AppUpdaterTest.kt` (1건): `versionCode`/`buildId` 업데이트 판정
   2. `AutoScanTest.kt` (6건): 매일/매주 스케줄(버퍼·연말 롤오버), 지역+연속일 클러스터링 및 제외 지역 필터, 균등 샘플링 및 전체 키 보존, 기존 로그 병합/`SkipAlreadyFull`/`CreateNew` 계획, 레거시 JSON 역직렬화 호환
   3. `KoreaMapCatalogTest.kt` (5건): 17시도/377지역 로드, 오프라인 GPS 매칭(제주 통합·군위 보정·해외 null), 섬·산 분리 매칭(굴업도·선자령·무의도·우도·설악산·한라산·북한산), 한국어 행정주소 정규화(동명 고성/광주 구분), 커스텀 지역(`원적산`) 등록
   4. `MediaMetadataExtractorTest.kt` (3건): ISO 6709 파싱, EXIF·동영상 UTC→KST 날짜 변환, 당일치기/N박 M일 계산
-- **기대 출력**: 15/15 PASS, `assembleDebug` 성공 및 `app/build/outputs/apk/debug/app-debug.apk` 생성.
+  5. `ManualScanWindowPlannerTest.kt` (4건): 수동 스캔 구간 비중첩 step-back, truncated 커서 유지·가장 오래된 미디어 도달 시 리셋, 미래/오류 커서·`ALL`·연말/윤년 경계, 레거시 `AutoScanRunSummary` JSON 호환
+- **기대 출력**: 19/19 PASS, `assembleDebug` 성공 및 `app/build/outputs/apk/debug/app-debug.apk` 생성.
 
 ## 5. 다음 개발 시작점 (Next Steps)
 1. **통합 ZIP 백업/복원 도입** (`JangBiByeong` 패턴 이식): `pinlog_data.json` + `media/` 일괄 백업·복원.

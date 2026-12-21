@@ -34,6 +34,7 @@
 ### ADR-9. 갤러리 자동 스캔 — WorkManager 체이닝 + 연속일 클러스터링 + 별도 상태 파일
 - **스케줄링**: `AlarmManager`의 `SCHEDULE_EXACT_ALARM` 특수 권한·재부팅 복구 부담과 `PeriodicWorkRequest`의 주간 특정 요일/시각 미지원을 피하기 위해 `WorkManager`의 `OneTimeWorkRequest` 체이닝(`ExistingWorkPolicy.REPLACE` / 앱 시작 시 `KEEP`) 채택.
 - **그룹화·중복 방지**: 동일 지역(`regionId`) + 인접 1일 이내 연속 날짜 클러스터링 + 균등 샘플링(`sampleEvenly`)으로 여행 기간(`1박 2일` 등) 보존 및 방문 횟수 폭증 차단. 처리 완료 키(`IMG:<id>`/`VID:<id>`)는 백업 JSON 비대화 방지를 위해 `filesDir/auto_scan_state.json`에 분리 저장.
+- **수동 스캔 날짜 커서 (v1.0.22)**: 기존에는 "지금 바로 스캔"을 다시 누르면 매번 오늘 기준 최근 N일을 재조회해 같은 날짜(오늘)가 반복 스캔됨. Daylog `ScheduledScanPlanner`의 step-back 커서 방식을 이식해 누를 때마다 이전 N일로 이어서 스캔하도록 변경. 대안(① 날짜별 스캔 완료 Set 저장 → 상태 비대화·오늘 진행 중 사진 판정 모호, ② 자동 스캔까지 커서 적용 → 새 사진 반영 누락)보다 단순·예측 가능해 채택. 예약 자동 스캔은 새 사진 반영 목적이므로 커서를 쓰지 않음. 처리 완료 키 중복 방지는 그대로 유지.
 - **백그라운드 안전장치**: Nominatim 미호출(`Geocoder`만 2.5초 타임아웃 보강), 동영상 기본 OFF(활성화 시 50MB 이하), 스크린샷 폴더 기본 제외, `Mutex` + `upsertLogsBatch` `@Synchronized`로 동시성 보호.
 
 ## 2. 건드리면 안 되는 제약 (Do Not Touch)

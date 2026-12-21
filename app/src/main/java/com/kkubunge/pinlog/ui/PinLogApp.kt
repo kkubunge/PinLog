@@ -302,6 +302,9 @@ fun PinLogApp(
                             onResetAutoScanHistory = {
                                 autoScanEngine.clearProcessedHistory()
                             },
+                            onResetAutoScanCursor = {
+                                autoScanEngine.resetManualCursor()
+                            },
                             onExportBackupJson = repository::exportBackupJson,
                             onImportBackupJson = repository::importBackupJson,
                             onCheckUpdate = { updater.checkForUpdate(silentIfUpToDate = false) },

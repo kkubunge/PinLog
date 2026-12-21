@@ -82,6 +82,7 @@ fun SettingsScreen(
     onUpdateAutoScanSettings: (AutoScanSettings) -> Unit,
     onRunAutoScanNow: () -> Unit,
     onResetAutoScanHistory: () -> Unit,
+    onResetAutoScanCursor: () -> Unit,
     onExportBackupJson: () -> String,
     onImportBackupJson: (String) -> Result<Int>,
     onCheckUpdate: () -> Unit,
@@ -128,6 +129,7 @@ fun SettingsScreen(
             onUpdateSettings = onUpdateAutoScanSettings,
             onRunScanNow = onRunAutoScanNow,
             onResetHistory = onResetAutoScanHistory,
+            onResetManualCursor = onResetAutoScanCursor,
             modifier = modifier,
         )
         return

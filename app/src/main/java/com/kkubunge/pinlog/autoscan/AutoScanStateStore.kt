@@ -11,6 +11,8 @@ import java.io.File
 private data class AutoScanPersistedState(
     val processedMediaKeys: List<String> = emptyList(),
     val lastRun: AutoScanRunSummary? = null,
+    /** 수동 스캔 날짜 커서(다음 수동 스캔 구간의 마지막 날, yyyy-MM-dd). 빈 값이면 오늘부터 시작. */
+    val manualCursorEndDate: String = "",
 )
 
 /**
@@ -53,7 +55,20 @@ class AutoScanStateStore(appContext: Context) {
     fun getLastRun(): AutoScanRunSummary? = cached.lastRun
 
     @Synchronized
-    fun recordRun(newProcessedKeys: Collection<String>, summary: AutoScanRunSummary) {
+    fun getManualCursorEndDate(): String = cached.manualCursorEndDate
+
+    @Synchronized
+    fun setManualCursorEndDate(value: String) {
+        if (cached.manualCursorEndDate == value) return
+        persist(cached.copy(manualCursorEndDate = value))
+    }
+
+    @Synchronized
+    fun recordRun(
+        newProcessedKeys: Collection<String>,
+        summary: AutoScanRunSummary,
+        manualCursorEndDate: String = cached.manualCursorEndDate,
+    ) {
         val merged = LinkedHashSet<String>(cached.processedMediaKeys.size + newProcessedKeys.size)
         merged.addAll(cached.processedMediaKeys)
         merged.addAll(newProcessedKeys)
@@ -62,12 +77,19 @@ class AutoScanStateStore(appContext: Context) {
         } else {
             merged.toList()
         }
-        persist(AutoScanPersistedState(processedMediaKeys = trimmed, lastRun = summary))
+        persist(
+            AutoScanPersistedState(
+                processedMediaKeys = trimmed,
+                lastRun = summary,
+                manualCursorEndDate = manualCursorEndDate,
+            ),
+        )
     }
 
+    /** 처리 완료 키와 수동 스캔 날짜 커서를 함께 비운다(다음 수동 스캔은 오늘부터). */
     @Synchronized
     fun clearProcessedHistory() {
-        persist(cached.copy(processedMediaKeys = emptyList()))
+        persist(cached.copy(processedMediaKeys = emptyList(), manualCursorEndDate = ""))
     }
 
     companion object {
