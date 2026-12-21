@@ -340,6 +340,9 @@ fun PinLogApp(
             onDeleteLog = { logId ->
                 repository.deleteLog(logId)
             },
+            onMergeLogs = { primaryId, otherIds ->
+                repository.mergeLogs(primaryId, otherIds)
+            },
             onOpenMedia = { item, log ->
                 viewingMedia = item to log
             },

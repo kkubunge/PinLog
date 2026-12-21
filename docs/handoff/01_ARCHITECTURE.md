@@ -114,6 +114,7 @@ flowchart TD
 | `GalleryAutoScanEngine.kt` | `GalleryAutoScanEngine`, `AutoScanUiState` | `Mutex` 직렬화 기반 갤러리 스캔, 오프라인 GPS 5단계 매칭, 클러스터 생성/병합 및 배치 저장 |
 | `AutoGalleryClusterer.kt` | `AutoGalleryClusterer`, `ClusterMergeAction` | 동일 지역+연속일(인접 1일 이내) 클러스터링, 균등 샘플링, 기존 로그 병합 계획 |
 | `AutoScanScheduleCalculator.kt` | `AutoScanScheduleCalculator` | `java.util.Calendar` 기반 매일/매주 다음 실행 시각 계산 및 포맷터 |
+| `TravelLogMerger.kt` (`util`) | `TravelLogMerger` | 같은 지역 + 겹치거나 1일 이내로 이어지는 기간의 기록 묶음 탐지 및 대표 기록 기준 합치기(미디어 중복 제거·20개 상한) — `RegionDetailSheet` 합치기 배너/다이얼로그, `PinLogRepository.mergeLogs` |
 | `ManualScanWindowPlanner.kt` | `ManualScanWindowPlanner` | 수동 "지금 바로 스캔"의 N일 날짜 구간·다음 커서(이전 N일) 계산 (Daylog `ScheduledScanPlanner` 커서 방식 이식) |
 | `AutoScanScheduler.kt` / `AutoGalleryScanWorker.kt` | `AutoScanScheduler`, `AutoGalleryScanWorker` | `WorkManager` 체이닝 `OneTimeWorkRequest` 예약/재예약 및 백그라운드 실행 워커 |
 | `AutoScanStateStore.kt` / `AutoScanNotifier.kt` | `AutoScanStateStore`, `AutoScanNotifier` | 경량 `auto_scan_state.json` 영속 상태 관리(상한 30,000건) 및 Android 13+ 권한 체크 알림 |

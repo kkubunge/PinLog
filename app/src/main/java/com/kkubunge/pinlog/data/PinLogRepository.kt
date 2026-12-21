@@ -13,6 +13,7 @@ import com.kkubunge.pinlog.model.PinLogSettings
 import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.model.TravelLog
+import com.kkubunge.pinlog.util.TravelLogMerger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -246,6 +247,33 @@ class PinLogRepository(
             }
         }
         saveDatabase(current.copy(logs = updatedLogs))
+    }
+
+    /**
+     * 같은 지역·겹치는 기간의 여행 기록을 [primaryLogId] 하나로 합친다(단일 저장).
+     * 중복 제거로 빠진 사진 파일은 다른 기록이 참조하지 않을 때만 삭제한다.
+     */
+    @Synchronized
+    fun mergeLogs(primaryLogId: String, otherLogIds: List<String>): TravelLogMerger.MergeResult {
+        val current = _database.value
+        val primary = current.logs.firstOrNull { it.id == primaryLogId }
+            ?: return TravelLogMerger.MergeResult.Rejected("대표 기록을 찾을 수 없습니다.")
+        val others = current.logs.filter { it.id in otherLogIds && it.id != primaryLogId }
+        val result = TravelLogMerger.merge(primary, others, System.currentTimeMillis())
+        if (result !is TravelLogMerger.MergeResult.Success) return result
+
+        val removedIds = result.removedLogIds.toSet()
+        val updatedLogs = current.logs
+            .filterNot { it.id in removedIds }
+            .map { if (it.id == primaryLogId) result.merged else it }
+
+        val beforeFiles = (listOf(primary) + others).flatMap { it.mediaItems }.map { it.localFileName }.toSet()
+        val stillReferencedFiles = updatedLogs.flatMap { it.mediaItems }.map { it.localFileName }.toSet()
+        saveDatabase(current.copy(logs = updatedLogs))
+        (beforeFiles - stillReferencedFiles).forEach { name ->
+            if (name.isNotBlank()) File(mediaDir, name).delete()
+        }
+        return result
     }
 
     fun deleteLog(logId: String) {

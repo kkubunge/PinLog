@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,6 +66,7 @@ import com.kkubunge.pinlog.model.MediaType
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.model.TravelLog
 import com.kkubunge.pinlog.ui.theme.CoralPin
+import com.kkubunge.pinlog.util.TravelLogMerger
 import com.kkubunge.pinlog.util.TripDurationUtils
 import java.io.File
 import java.util.Locale
@@ -81,10 +83,14 @@ fun RegionDetailSheet(
     onAddLogInRegion: (RegionSummary) -> Unit,
     onEditLog: (TravelLog) -> Unit,
     onDeleteLog: (String) -> Unit,
+    onMergeLogs: (primaryLogId: String, otherLogIds: List<String>) -> TravelLogMerger.MergeResult,
     onOpenMedia: (MediaItem, TravelLog) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pendingDeleteLog by remember { mutableStateOf<TravelLog?>(null) }
+    val mergeGroups = remember(summary.logs) { TravelLogMerger.findMergeGroups(summary.logs) }
+    var mergingGroup by remember { mutableStateOf<List<TravelLog>?>(null) }
+    var mergeNotice by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // 메시지 to 오류 여부
 
     val context = LocalContext.current
     val mediaImageLoader = remember(context) {
@@ -173,6 +179,46 @@ fun RegionDetailSheet(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
+            // 같은 지역 + 겹치거나 이어지는 기간의 기록 합치기 안내
+            mergeGroups.forEach { group ->
+                val groupStart = group.minOf { TripDurationUtils.resolveLogDateRange(it).first }
+                val groupEnd = group.maxOf { TripDurationUtils.resolveLogDateRange(it).second }
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    ) {
+                        Text(
+                            text = "같은 여행으로 보이는 기록 ${group.size}건 " +
+                                "(${TripDurationUtils.formatDateRangeText(groupStart, groupEnd)})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 8.dp),
+                        )
+                        TextButton(onClick = { mergingGroup = group }) {
+                            Text("합치기", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            mergeNotice?.let { (message, isError) ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+
             // 해당 시/군 내 개별 여행 기록 리스트
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -193,6 +239,22 @@ fun RegionDetailSheet(
                 }
             }
         }
+    }
+
+    mergingGroup?.let { group ->
+        MergeLogsDialog(
+            group = group,
+            onDismiss = { mergingGroup = null },
+            onConfirm = { primary ->
+                val result = onMergeLogs(primary.id, group.map { it.id }.filter { it != primary.id })
+                mergeNotice = when (result) {
+                    is TravelLogMerger.MergeResult.Success ->
+                        "기록 ${group.size}건을 '${primary.placeTitle.ifBlank { primary.cityName }}' 하나로 합쳤습니다." to false
+                    is TravelLogMerger.MergeResult.Rejected -> result.reason to true
+                }
+                mergingGroup = null
+            },
+        )
     }
 
     pendingDeleteLog?.let { target ->
@@ -220,6 +282,106 @@ fun RegionDetailSheet(
             },
         )
     }
+}
+
+/**
+ * 합칠 기록 묶음에서 대표(장소명·좌표를 남길) 기록을 고르고 합친 결과를 미리 보여주는 확인 다이얼로그.
+ */
+@Composable
+private fun MergeLogsDialog(
+    group: List<TravelLog>,
+    onDismiss: () -> Unit,
+    onConfirm: (TravelLog) -> Unit,
+) {
+    // 기본 대표: 태그(#캠핑 등)가 있는 기록 우선, 그다음 사진이 많은 기록
+    var primaryId by remember(group) {
+        mutableStateOf(
+            group.maxWith(
+                compareBy<TravelLog> { it.tags.isNotEmpty() }
+                    .thenBy { it.mediaItems.size }
+                    .thenByDescending { it.createdAtMillis },
+            ).id,
+        )
+    }
+    val primary = group.firstOrNull { it.id == primaryId } ?: group.first()
+    val preview = remember(group, primaryId) {
+        TravelLogMerger.merge(primary, group.filter { it.id != primary.id }, System.currentTimeMillis())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("여행 기록 합치기") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "남길 대표 기록을 선택하세요. 대표 기록의 장소명·위치를 유지하고, 나머지 기록의 사진·태그·메모를 옮깁니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                group.forEach { log ->
+                    val (start, end) = remember(log) { TripDurationUtils.resolveLogDateRange(log) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { primaryId = log.id },
+                    ) {
+                        RadioButton(selected = log.id == primaryId, onClick = { primaryId = log.id })
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = log.placeTitle.ifBlank { log.cityName },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${TripDurationUtils.formatDateRangeText(start, end)} · 미디어 ${log.mediaItems.size}개" +
+                                    if (log.tags.isNotEmpty()) " · ${log.tags.joinToString(" ") { "#$it" }}" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                when (preview) {
+                    is TravelLogMerger.MergeResult.Success -> {
+                        val merged = preview.merged
+                        Text(
+                            text = "합친 결과: ${TripDurationUtils.formatDateRangeText(merged.visitDate, merged.endDate)} " +
+                                "(${TripDurationUtils.formatDurationLabel(merged.visitDate, merged.endDate)}) · " +
+                                "미디어 ${merged.mediaItems.size}개" +
+                                if (merged.tags.isNotEmpty()) " · ${merged.tags.joinToString(" ") { "#$it" }}" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    is TravelLogMerger.MergeResult.Rejected -> {
+                        Text(
+                            text = preview.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(primary) },
+                enabled = preview is TravelLogMerger.MergeResult.Success,
+            ) {
+                Text("합치기", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("취소")
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
