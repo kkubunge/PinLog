@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
             PinLogApp(
                 repository = app.repository,
                 updater = app.updater,
+                autoScanEngine = app.autoScanEngine,
                 sharedMediaFlow = _sharedMedia.asStateFlow(),
                 onConsumeSharedMedia = { _sharedMedia.value = null },
             )

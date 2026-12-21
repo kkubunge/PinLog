@@ -17,6 +17,7 @@ data class MediaItem(
     val longitude: Double? = null,
     val takenAtMillis: Long? = null,
     val durationMs: Long? = null,
+    val sourceMediaKey: String? = null,
 )
 
 @Serializable
@@ -46,12 +47,58 @@ enum class AppThemeMode(val label: String) {
 }
 
 @Serializable
+enum class AutoScanFrequency(val label: String) {
+    DAILY("매일"),
+    WEEKLY("매주"),
+}
+
+@Serializable
+enum class AutoScanLookback(val label: String, val days: Int?) {
+    DAYS_7("최근 7일", 7),
+    DAYS_30("최근 30일", 30),
+    DAYS_90("최근 90일", 90),
+    DAYS_365("최근 1년", 365),
+    ALL("전체 기간", null),
+}
+
+@Serializable
+data class AutoScanSettings(
+    val enabled: Boolean = false,
+    val frequency: AutoScanFrequency = AutoScanFrequency.DAILY,
+    val dayOfWeek: Int = 1, // Calendar.SUNDAY(1) ~ Calendar.SATURDAY(7)
+    val hourOfDay: Int = 21, // 0~23
+    val minute: Int = 0, // 0~59
+    val lookback: AutoScanLookback = AutoScanLookback.DAYS_30,
+    val maxMediaPerLog: Int = 10, // 5, 10, 20 중 선택 (상한 20)
+    val includeVideos: Boolean = false,
+    val excludeScreenshots: Boolean = true,
+    val excludedRegionIds: List<String> = emptyList(),
+    val notifyOnAutoImport: Boolean = true,
+)
+
+@Serializable
+data class AutoScanRunSummary(
+    val ranAtMillis: Long,
+    val isManual: Boolean,
+    val scannedMediaCount: Int,
+    val matchedMediaCount: Int,
+    val createdLogCount: Int,
+    val updatedLogCount: Int,
+    val importedMediaCount: Int,
+    val skippedNoGpsOrForeignCount: Int,
+    val skippedExcludedRegionCount: Int,
+    val regionNames: List<String> = emptyList(),
+    val errorMessage: String? = null,
+)
+
+@Serializable
 data class PinLogSettings(
     val autoCheckUpdateOnLaunch: Boolean = true,
     val skippedUpdateVersionCode: Int = 0,
     val mapColorVisitedRegions: Boolean = true,
     val showPinLabels: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val autoScan: AutoScanSettings = AutoScanSettings(),
 )
 
 @Serializable

@@ -8,12 +8,15 @@
   - `provinceName`, `cityName`, `placeTitle`, `visitDate`(`YYYY-MM-DD`, 시작일), `endDate`(`YYYY-MM-DD`, 종료일 — 비어있으면 미디어 촬영일 범위에서 자동 도출)
   - `note`, `rating`(1~5), `tags`(프리셋 10종: `캠핑`, `골프`, `바다`, `산`, `맛집`, `카페`, `가족여행`, `혼여행`, `야경`, `드라이브`)
   - `latitude?`, `longitude?`, `mediaItems: List<MediaItem>` (기록당 최대 `MAX_MEDIA_ITEMS = 20`), `createdAtMillis`, `updatedAtMillis`
-- **`MediaItem`**: `id`, `localFileName`(`pin_<epochMs>_<uuid8>.<ext>`), `mediaType`(`IMAGE`/`VIDEO`), `latitude?`, `longitude?`, `takenAtMillis?`, `durationMs?`
+- **`MediaItem`**: `id`, `localFileName`(`pin_<epochMs>_<uuid8>.<ext>`), `mediaType`(`IMAGE`/`VIDEO`), `latitude?`, `longitude?`, `takenAtMillis?`, `durationMs?`, `sourceMediaKey?`(`"IMG:<id>"` / `"VID:<id>"` 자동 스캔 중복 방지 키)
 - **`CustomRegion`**:
   - `id`(`CUSTOM_<uuid8>`), `category`(`SI_GUN`/`ISLAND`/`MOUNTAIN`), `provinceCode`, `name`, `latitude`, `longitude`, `radiusKm=2.0`
   - **중복 방지**: 동일 `provinceCode + category + cityName`(대소문자 무시) 존재 시 신규 생성 없이 기존 `KoreaRegion` 반환.
   - **카테고리 자동 추론 (`LogEditorSheet`)**: 이름 끝이 `산/봉/오름/령/재` → `MOUNTAIN`, `도/섬` → `ISLAND`.
-- **`PinLogSettings`**: `autoCheckUpdateOnLaunch=true`, `skippedUpdateVersionCode=0`, `mapColorVisitedRegions=true`, `showPinLabels=true`, `themeMode=AppThemeMode.SYSTEM` (`SYSTEM` / `LIGHT` / `DARK`).
+- **`PinLogSettings`**: `autoCheckUpdateOnLaunch=true`, `skippedUpdateVersionCode=0`, `mapColorVisitedRegions=true`, `showPinLabels=true`, `themeMode=AppThemeMode.SYSTEM` (`SYSTEM` / `LIGHT` / `DARK`), `autoScan=AutoScanSettings()`.
+- **`AutoScanSettings` & 자동 스캔 상태 파일**:
+  - `enabled=false`, `frequency`(`DAILY`/`WEEKLY`), `dayOfWeek`(1=일~7=토), `hourOfDay=21`, `minute=0`, `lookback`(`DAYS_7`/`DAYS_30`/`DAYS_90`/`DAYS_365`/`ALL`), `maxMediaPerLog=10`(5/10/20, 절대 상한 20), `includeVideos=false`(켜면 50MB 이하 제한), `excludeScreenshots=true`, `excludedRegionIds`, `notifyOnAutoImport=true`.
+  - 별도 저장 파일: `appContext.filesDir/auto_scan_state.json` (`processedMediaKeys` 최근 30,000건 상한 + `lastRun: AutoScanRunSummary?`). 백업 JSON 비대화 방지 목적.
 - **여행 기간 계산 규격 (`TripDurationUtils`)**:
   - `calculateDays(startDate, endDate)`: `Asia/Seoul` 기준 일수 차이 `+ 1` (최소 1일, 1일=`"당일치기"`, N일=`"(N-1)박 N일"`).
   - `resolveLogDateRange(log)`: `endDate` 미지정 기존 기록도 `mediaItems.takenAtMillis` 최소~최대 날짜가 `visitDate`와 30일 이내면 자동 기간으로 반영.
@@ -39,7 +42,7 @@
 - UI 진입점: 메인 상단 `UpdateBannerCard` 및 설정 화면 내 별도 `업데이트` 서브 카테고리(`showUpdateCategory` → `UpdateCenterCard`).
 
 ## 3. Android Intent · 권한 · FileProvider
-- **권한**: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_MEDIA_LOCATION`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_EXTERNAL_STORAGE`(`maxSdkVersion="32"`), `REQUEST_INSTALL_PACKAGES`.
+- **권한**: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_MEDIA_LOCATION`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_EXTERNAL_STORAGE`(`maxSdkVersion="32"`), `REQUEST_INSTALL_PACKAGES`, `POST_NOTIFICATIONS`.
 - **수신 Intent (`MainActivity`, `singleTask`)**: `ACTION_SEND`(`image/*`, `video/*`), `ACTION_SEND_MULTIPLE`(`image/*`, `video/*`, `*/*`), `EXTRA_STREAM` + `clipData` 합산 최대 20개.
 - **발신 Intent**: 백업 내보내기 `cacheDir/exports/PinLog-backup.json` → `FileProvider` `ACTION_SEND`(`application/json`, `logs` + `customRegions` + `settings` 포함, **미디어 바이너리 미포함**). 복원 시 `migrateLegacyRegionIds()` + `customRegions` ID 병합 수행.
 - **FileProvider (`${applicationId}.fileprovider`)**: `cache-path`(`updates/`, `exports/`), `files-path`(`media/`).

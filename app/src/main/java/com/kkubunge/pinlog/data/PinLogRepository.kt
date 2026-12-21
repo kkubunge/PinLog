@@ -126,7 +126,11 @@ class PinLogRepository(
 
     fun getMediaFile(fileName: String): File = File(mediaDir, fileName)
 
-    suspend fun copyMediaToInternal(uri: Uri, hintType: MediaType? = null): MediaItem? =
+    suspend fun copyMediaToInternal(
+        uri: Uri,
+        hintType: MediaType? = null,
+        sourceMediaKey: String? = null,
+    ): MediaItem? =
         withContext(Dispatchers.IO) {
             val meta = MediaMetadataExtractor.extract(appContext, uri, hintType)
             val ext = resolveExtension(uri, meta.mediaType)
@@ -156,6 +160,7 @@ class PinLogRepository(
                 longitude = meta.longitude,
                 takenAtMillis = meta.takenAtMillis,
                 durationMs = meta.durationMs,
+                sourceMediaKey = sourceMediaKey,
             )
         }
 
@@ -220,14 +225,27 @@ class PinLogRepository(
     }
 
     fun upsertLog(log: TravelLog) {
+        upsertLogsBatch(listOf(log))
+    }
+
+    /**
+     * 여러 여행 기록을 단일 락 안에서 원자적으로 병합·저장한다.
+     * 자동 스캔 등 대량 등록 시 파일 쓰기 횟수와 동시성 경쟁 조건을 줄인다.
+     */
+    @Synchronized
+    fun upsertLogsBatch(logsToUpsert: List<TravelLog>) {
+        if (logsToUpsert.isEmpty()) return
         val current = _database.value
-        val existingIdx = current.logs.indexOfFirst { it.id == log.id }
-        val newLogs = if (existingIdx >= 0) {
-            current.logs.toMutableList().apply { set(existingIdx, log) }
-        } else {
-            listOf(log) + current.logs
+        val updatedLogs = current.logs.toMutableList()
+        for (log in logsToUpsert) {
+            val existingIdx = updatedLogs.indexOfFirst { it.id == log.id }
+            if (existingIdx >= 0) {
+                updatedLogs[existingIdx] = log
+            } else {
+                updatedLogs.add(0, log)
+            }
         }
-        saveDatabase(current.copy(logs = newLogs))
+        saveDatabase(current.copy(logs = updatedLogs))
     }
 
     fun deleteLog(logId: String) {

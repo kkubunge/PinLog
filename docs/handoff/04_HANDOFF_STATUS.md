@@ -29,6 +29,7 @@
 - EXIF/ISO 6709 GPS·날짜 자동 추출 + Photo Picker GPS 손실 방어(무제한 내장 갤러리 + 4단계 원본 역추적).
 - 5단계 오프라인 GPS 매칭 + Geocoder/Nominatim 하이브리드 역지오코딩, 여행 기간(`당일치기`/`N박 M일`) 자동 계산, 커스텀 지역 등록, 외부 `SEND`/`SEND_MULTIPLE` 공유 수신(최대 20개).
 - 핀 상세 시트, 닫힘 방지 전체화면 기록 작성 다이얼로그, 핀치줌 사진 뷰어 & `Media3 ExoPlayer` 동영상 재생기, 아카이브(지역별/타임라인/정복현황), 테마 3종, JSON 백업/복원, 별도 `업데이트` 서브 화면 인앱 업데이터.
+- **(신규 작업 완료)** **갤러리 자동 스캔 및 섬·산·시·군 자동 등록**: 설정 내 별도 `갤러리 자동 스캔` 서브 화면, `WorkManager` 기반 매일/매주 지정 시각 체이닝 스케줄러, 오프라인 GPS 5단계 매칭 + 연속일 클러스터링 + 균등 샘플링 + 기존 기록 병합, 별도 `auto_scan_state.json` 중복 방지, 제외 지역(거주지 등) 검색/관리, 스크린샷 제외/동영상 50MB 제한/완료 알림(`POST_NOTIFICATIONS`), 수동 즉시 스캔 및 이력 초기화.
 
 ## 3. 미완성 / 알려진 한계 / TODO
 - 코드 내 명시적 `TODO`/`FIXME` 없음.
@@ -43,11 +44,12 @@
 ```bash
 gradle testDebugUnitTest assembleDebug --stacktrace --no-daemon
 ```
-- **테스트 파일 3종 (총 9건 `@Test`)**:
+- **테스트 파일 4종 (총 15건 `@Test`)**:
   1. `AppUpdaterTest.kt` (1건): `versionCode`/`buildId` 업데이트 판정
-  2. `KoreaMapCatalogTest.kt` (5건): 17시도/377지역 로드, 오프라인 GPS 매칭(제주 통합·군위 보정·해외 null), 섬·산 분리 매칭(굴업도·선자령·무의도·우도·설악산·한라산·북한산), 한국어 행정주소 정규화(동명 고성/광주 구분), 커스텀 지역(`원적산`) 등록
-  3. `MediaMetadataExtractorTest.kt` (3건): ISO 6709 파싱, EXIF·동영상 UTC→KST 날짜 변환, 당일치기/N박 M일 계산
-- **기대 출력**: 9/9 PASS, `assembleDebug` 성공 및 `app/build/outputs/apk/debug/app-debug.apk` 생성.
+  2. `AutoScanTest.kt` (6건): 매일/매주 스케줄(버퍼·연말 롤오버), 지역+연속일 클러스터링 및 제외 지역 필터, 균등 샘플링 및 전체 키 보존, 기존 로그 병합/`SkipAlreadyFull`/`CreateNew` 계획, 레거시 JSON 역직렬화 호환
+  3. `KoreaMapCatalogTest.kt` (5건): 17시도/377지역 로드, 오프라인 GPS 매칭(제주 통합·군위 보정·해외 null), 섬·산 분리 매칭(굴업도·선자령·무의도·우도·설악산·한라산·북한산), 한국어 행정주소 정규화(동명 고성/광주 구분), 커스텀 지역(`원적산`) 등록
+  4. `MediaMetadataExtractorTest.kt` (3건): ISO 6709 파싱, EXIF·동영상 UTC→KST 날짜 변환, 당일치기/N박 M일 계산
+- **기대 출력**: 15/15 PASS, `assembleDebug` 성공 및 `app/build/outputs/apk/debug/app-debug.apk` 생성.
 
 ## 5. 다음 개발 시작점 (Next Steps)
 1. **통합 ZIP 백업/복원 도입** (`JangBiByeong` 패턴 이식): `pinlog_data.json` + `media/` 일괄 백업·복원.

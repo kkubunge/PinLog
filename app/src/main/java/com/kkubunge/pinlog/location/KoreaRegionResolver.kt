@@ -99,6 +99,20 @@ class KoreaRegionResolver(
         )
     }
 
+    /**
+     * 자동 스캔 등 백그라운드 작업용 장소명 보강.
+     * Nominatim 호출 없이 Android Geocoder만 짧은 타임아웃(2.5초)으로 시도한다.
+     */
+    suspend fun resolvePlaceHintOfflineSafe(
+        latitude: Double,
+        longitude: Double,
+        region: KoreaRegion?,
+    ): String {
+        if (!Geocoder.isPresent()) return ""
+        val addr = withTimeoutOrNull(2500L) { fetchGeocoderAddress(latitude, longitude) } ?: return ""
+        return buildPlaceHintFromAddress(addr, region)
+    }
+
     private fun buildPlaceHintFromAddress(addr: Address, region: KoreaRegion?): String {
         val feature = addr.featureName.orEmpty().trim()
         val dong = addr.subLocality.orEmpty().trim()

@@ -14,7 +14,7 @@
 | Java / JVM Target | `JDK 17` |
 | Android SDK | `compileSdk = 35`, `targetSdk = 35`, `minSdk = 24` |
 | Jetpack Compose BOM | `2024.12.01` (Material 3, `material-icons-extended`) |
-| AndroidX 핵심 | `core-ktx:1.15.0`, `activity-compose:1.9.3`, `lifecycle-*:2.8.7`, `exifinterface:1.3.7` |
+| AndroidX 핵심 | `core-ktx:1.15.0`, `activity-compose:1.9.3`, `lifecycle-*:2.8.7`, `exifinterface:1.3.7`, `work-runtime-ktx:2.10.0` |
 | 미디어 / 이미지 | `coil-compose:2.7.0`, `coil-video:2.7.0`, `media3-exoplayer:1.5.1`, `media3-ui:1.5.1` |
 | 비동기 / 직렬화 / HTTP | `kotlinx-coroutines-android:1.9.0`, `kotlinx-serialization-json:1.7.3`, `okhttp3:4.12.0` |
 | 테스트 | `junit:4.13.2`, `kotlinx-coroutines-test:1.9.0` |
@@ -40,12 +40,14 @@ PinLog/
         │   ├── assets/
         │   │   ├── korea_map_provinces.json  # 80,757B · 17개 시·도 벡터 폴리곤 (독도 포함)
         │   │   └── korea_regions.json        # 243,225B · 총 377개 지역 (시군 159 / 대형섬 7 / 개별섬 96 / 명산 115)
+        │   ├── res/drawable/ic_stat_pinlog.xml    # 자동 스캔 완료 알림용 단색 핀 아이콘
         │   ├── res/xml/file_paths.xml     # updates/, exports/, media/
         │   └── java/com/kkubunge/pinlog/
         │       ├── App.kt
         │       ├── model/PinLogModels.kt
         │       ├── data/{KoreaMapCatalog,PinLogRepository}.kt
         │       ├── location/{MediaMetadataExtractor,KoreaRegionResolver}.kt
+        │       ├── autoscan/{AutoScanScheduleCalculator,AutoGalleryClusterer,AutoScanStateStore,AutoScanNotifier,GalleryAutoScanEngine,AutoScanScheduler,AutoGalleryScanWorker}.kt
         │       ├── update/AppUpdater.kt
         │       ├── util/TripDurationUtils.kt
         │       └── ui/
@@ -54,10 +56,11 @@ PinLog/
         │           ├── detail/RegionDetailSheet.kt
         │           ├── editor/{LogEditorSheet,MediaGalleryPickerDialog}.kt
         │           ├── archive/ArchiveScreen.kt
-        │           ├── settings/SettingsScreen.kt
+        │           ├── settings/{SettingsScreen,AutoScanSettingsSection}.kt
         │           └── theme/Theme.kt
         └── test/java/com/kkubunge/pinlog/
             ├── AppUpdaterTest.kt
+            ├── AutoScanTest.kt
             ├── KoreaMapCatalogTest.kt
             └── MediaMetadataExtractorTest.kt
 ```
@@ -67,7 +70,7 @@ PinLog/
 ### 4.1 하단 탭 및 화면 구조 (`PinLogApp.kt`)
 - **지도 (`PinLogTab.MAP`)**: 메인 대한민국 일러스트 지도 + 5종 마커(1~5색) + **`+ 여행 기록` FAB(지도 탭 전용)**.
 - **아카이브 (`PinLogTab.ARCHIVE`)**: 검색창 + `지역별` / `타임라인` / `정복현황`(17개 광역자치단체별 시·군·섬·산 통합 방문 횟수 및 방문 지역 칩) 3종 모드.
-- **설정 (`PinLogTab.SETTINGS`)**: 화면 배경 테마(`폰 설정`/`화이트`/`다크`)·지도 표시 옵션, JSON 백업/복원, 별도 **`업데이트` 서브 화면**(`showUpdateCategory`)으로 분리된 인앱 업데이터.
+- **설정 (`PinLogTab.SETTINGS`)**: 화면 배경 테마(`폰 설정`/`화이트`/`다크`)·지도 표시 옵션, JSON 백업/복원, 별도 **`갤러리 자동 스캔` 서브 화면**(`showAutoScanCategory`), 별도 **`업데이트` 서브 화면**(`showUpdateCategory`)으로 분리된 인앱 업데이터.
 
 ### 4.2 미디어 인입 → GPS·기간 분석 → 지도 렌더링 흐름
 ```mermaid
@@ -106,5 +109,11 @@ flowchart TD
 | `MediaViewerDialog.kt` | `MediaViewerDialog`, `ZoomablePhotoContent`, `VideoPlayerContent` | 핀치줌(1~4.5x) 사진 뷰어 + `Media3 ExoPlayer` 동영상 재생기 |
 | `RegionDetailSheet.kt` | `RegionDetailSheet`, `TravelLogDetailCard` | 마커 터치 시 열리는 지역별 상세 기록 시트(기간 배지·미디어 썸네일·수정/삭제) |
 | `ArchiveScreen.kt` | `ArchiveScreen`, `ConquestStatusList` | 지역별/타임라인/17개 광역자치단체 정복현황(횟수 + 클릭 가능한 방문 지역 칩) |
-| `SettingsScreen.kt` | `SettingsScreen` | 테마 3종·지도 표시 설정, JSON 백업/복원, 별도 `업데이트` 서브 화면 진입 |
+| `SettingsScreen.kt` | `SettingsScreen` | 테마 3종·지도 표시 설정, JSON 백업/복원, 별도 `갤러리 자동 스캔`·`업데이트` 서브 화면 진입 |
+| `AutoScanSettingsSection.kt` | `AutoScanSettingsScreen`, `ExcludedRegionPickerDialog` | 매일/매주 실행 시각·기간·첨부 제한·동영상/스크린샷/알림·제외 지역·수동 실행 및 이력 초기화 UI |
+| `GalleryAutoScanEngine.kt` | `GalleryAutoScanEngine`, `AutoScanUiState` | `Mutex` 직렬화 기반 갤러리 스캔, 오프라인 GPS 5단계 매칭, 클러스터 생성/병합 및 배치 저장 |
+| `AutoGalleryClusterer.kt` | `AutoGalleryClusterer`, `ClusterMergeAction` | 동일 지역+연속일(인접 1일 이내) 클러스터링, 균등 샘플링, 기존 로그 병합 계획 |
+| `AutoScanScheduleCalculator.kt` | `AutoScanScheduleCalculator` | `java.util.Calendar` 기반 매일/매주 다음 실행 시각 계산 및 포맷터 |
+| `AutoScanScheduler.kt` / `AutoGalleryScanWorker.kt` | `AutoScanScheduler`, `AutoGalleryScanWorker` | `WorkManager` 체이닝 `OneTimeWorkRequest` 예약/재예약 및 백그라운드 실행 워커 |
+| `AutoScanStateStore.kt` / `AutoScanNotifier.kt` | `AutoScanStateStore`, `AutoScanNotifier` | 경량 `auto_scan_state.json` 영속 상태 관리(상한 30,000건) 및 Android 13+ 권한 체크 알림 |
 | `AppUpdater.kt` | `checkForUpdate`, `startDownloadAndInstall`, `resumePendingInstallIfPermitted` | GitHub `latest` 릴리스 원터치 인앱 업데이터 |

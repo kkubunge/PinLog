@@ -31,6 +31,11 @@
 - `+ 여행 기록` 플로팅 버튼은 메인 지도 탭(`PinLogTab.MAP`)에서만 표시(`a33a1e0`).
 - 인앱 업데이터 UI는 설정 메인 목록을 복잡하게 만들지 않도록 별도 **`업데이트` 서브 화면**(`showUpdateCategory`)으로 분리(`9059733`).
 
+### ADR-9. 갤러리 자동 스캔 — WorkManager 체이닝 + 연속일 클러스터링 + 별도 상태 파일
+- **스케줄링**: `AlarmManager`의 `SCHEDULE_EXACT_ALARM` 특수 권한·재부팅 복구 부담과 `PeriodicWorkRequest`의 주간 특정 요일/시각 미지원을 피하기 위해 `WorkManager`의 `OneTimeWorkRequest` 체이닝(`ExistingWorkPolicy.REPLACE` / 앱 시작 시 `KEEP`) 채택.
+- **그룹화·중복 방지**: 동일 지역(`regionId`) + 인접 1일 이내 연속 날짜 클러스터링 + 균등 샘플링(`sampleEvenly`)으로 여행 기간(`1박 2일` 등) 보존 및 방문 횟수 폭증 차단. 처리 완료 키(`IMG:<id>`/`VID:<id>`)는 백업 JSON 비대화 방지를 위해 `filesDir/auto_scan_state.json`에 분리 저장.
+- **백그라운드 안전장치**: Nominatim 미호출(`Geocoder`만 2.5초 타임아웃 보강), 동영상 기본 OFF(활성화 시 50MB 이하), 스크린샷 폴더 기본 제외, `Mutex` + `upsertLogsBatch` `@Synchronized`로 동시성 보호.
+
 ## 2. 건드리면 안 되는 제약 (Do Not Touch)
 
 1. **지도 라벨·핀 레이어 분리 (`KoreaIllustratedMap.kt`)**:
@@ -44,7 +49,7 @@
    - `korea_regions.json` 좌표 `[lng, lat]` → `LatLngPoint(lat=pt[1], lng=pt[0])` 변환 유지.
    - 옛 `경북 군위군` → `대구 군위군(22320)` 보정, 동명 시·군(강원/경남 고성, 경기 광주/광주광역시), 광역시 군(기장/강화/옹진/달성/군위/울주) 우선 검사 유지.
    - `PinLogRepository.migrateLegacyRegionIds()`: 구버전 `39010`/`39020` → `39000`(제주도) 통합 유지(`8812890`).
-5. **`TripDurationUtils`에서 `java.time` 사용 금지**: `minSdk = 24`(desugaring 미활성)이므로 `SimpleDateFormat("yyyy-MM-dd", Locale.US)` + `Asia/Seoul` 유지(`ffd7ddf`).
+5. **`TripDurationUtils` 및 `autoscan` 날짜/시간 계산에서 `java.time` 사용 금지**: `minSdk = 24`(desugaring 미활성)이므로 `SimpleDateFormat` / `Calendar` + `TimeZone`만 사용(`ffd7ddf`).
 6. **고정 `app/debug.keystore` 교체 금지**: 덮어쓰기 업데이트 실패.
 
 ## 3. 해결된 트러블슈팅 및 잠재 함정

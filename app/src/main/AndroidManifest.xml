@@ -17,6 +17,9 @@
     <!-- 앱 내에서 내려받은 업데이트 APK를 바로 덮어쓰기 설치하기 위한 권한 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- 자동 갤러리 스캔 완료 알림 표시용 (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".App"
         android:allowBackup="true"

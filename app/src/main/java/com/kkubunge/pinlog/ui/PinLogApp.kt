@@ -38,9 +38,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,6 +51,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.kkubunge.pinlog.autoscan.AutoScanScheduler
+import com.kkubunge.pinlog.autoscan.GalleryAutoScanEngine
 import com.kkubunge.pinlog.data.PinLogRepository
 import com.kkubunge.pinlog.model.AppThemeMode
 import com.kkubunge.pinlog.model.KoreaRegion
@@ -75,13 +79,16 @@ private enum class PinLogTab(val label: String, val icon: ImageVector) {
 fun PinLogApp(
     repository: PinLogRepository,
     updater: AppUpdater,
+    autoScanEngine: GalleryAutoScanEngine,
     sharedMediaFlow: StateFlow<SharedMediaPayload?> = remember { MutableStateFlow(null) },
     onConsumeSharedMedia: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val db by repository.database.collectAsState()
     val summaries by repository.regionSummaries.collectAsState()
     val updateState by updater.state.collectAsState()
+    val autoScanState by autoScanEngine.uiState.collectAsState()
     val sharedPayload by sharedMediaFlow.collectAsState()
 
     var currentTab by remember { mutableStateOf(PinLogTab.MAP) }
@@ -273,6 +280,7 @@ fun PinLogApp(
                             totalLogs = db.logs.size,
                             settings = db.settings,
                             updateState = updateState,
+                            autoScanState = autoScanState,
                             onChangeThemeMode = { mode ->
                                 repository.updateSettings { it.copy(themeMode = mode) }
                             },
@@ -281,6 +289,18 @@ fun PinLogApp(
                             },
                             onTogglePinLabels = { enabled ->
                                 repository.updateSettings { it.copy(showPinLabels = enabled) }
+                            },
+                            onUpdateAutoScanSettings = { updated ->
+                                repository.updateSettings { it.copy(autoScan = updated) }
+                                AutoScanScheduler.syncSchedule(context, updated)
+                            },
+                            onRunAutoScanNow = {
+                                coroutineScope.launch {
+                                    autoScanEngine.runScan(isManual = true)
+                                }
+                            },
+                            onResetAutoScanHistory = {
+                                autoScanEngine.clearProcessedHistory()
                             },
                             onExportBackupJson = repository::exportBackupJson,
                             onImportBackupJson = repository::importBackupJson,

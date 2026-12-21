@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.ElevatedCard
@@ -51,8 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.kkubunge.pinlog.BuildConfig
+import com.kkubunge.pinlog.autoscan.AutoScanScheduleCalculator
+import com.kkubunge.pinlog.autoscan.AutoScanUiState
 import com.kkubunge.pinlog.data.KoreaMapCatalog
 import com.kkubunge.pinlog.model.AppThemeMode
+import com.kkubunge.pinlog.model.AutoScanSettings
 import com.kkubunge.pinlog.model.PinLogSettings
 import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.RegionSummary
@@ -71,9 +75,13 @@ fun SettingsScreen(
     totalLogs: Int,
     settings: PinLogSettings,
     updateState: UpdateUiState,
+    autoScanState: AutoScanUiState,
     onChangeThemeMode: (AppThemeMode) -> Unit,
     onToggleColorVisited: (Boolean) -> Unit,
     onTogglePinLabels: (Boolean) -> Unit,
+    onUpdateAutoScanSettings: (AutoScanSettings) -> Unit,
+    onRunAutoScanNow: () -> Unit,
+    onResetAutoScanHistory: () -> Unit,
     onExportBackupJson: () -> String,
     onImportBackupJson: (String) -> Result<Int>,
     onCheckUpdate: () -> Unit,
@@ -85,8 +93,12 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var backupNotice by remember { mutableStateOf<String?>(null) }
+    var showAutoScanCategory by rememberSaveable { mutableStateOf(false) }
     var showUpdateCategory by rememberSaveable { mutableStateOf(false) }
 
+    BackHandler(enabled = showAutoScanCategory) {
+        showAutoScanCategory = false
+    }
     BackHandler(enabled = showUpdateCategory) {
         showUpdateCategory = false
     }
@@ -105,6 +117,20 @@ fun SettingsScreen(
         }.onFailure { err ->
             backupNotice = "파일을 읽지 못했습니다: ${err.message}"
         }
+    }
+
+    if (showAutoScanCategory) {
+        AutoScanSettingsScreen(
+            catalog = catalog,
+            settings = settings.autoScan,
+            autoScanState = autoScanState,
+            onBack = { showAutoScanCategory = false },
+            onUpdateSettings = onUpdateAutoScanSettings,
+            onRunScanNow = onRunAutoScanNow,
+            onResetHistory = onResetAutoScanHistory,
+            modifier = modifier,
+        )
+        return
     }
 
     if (showUpdateCategory) {
@@ -313,6 +339,75 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
+                }
+            }
+        }
+
+        // 3. 갤러리 자동 스캔 카테고리 진입 항목
+        item {
+            val isScanningNow = autoScanState is AutoScanUiState.Scanning
+            val autoScanBadge = if (isScanningNow) {
+                "스캔 중..."
+            } else {
+                AutoScanScheduleCalculator.formatScheduleShort(settings.autoScan)
+            }
+            val highlightAutoScan = isScanningNow || settings.autoScan.enabled
+
+            OutlinedCard(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAutoScanCategory = true },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "갤러리 자동 스캔",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "매일/매주 정해진 시간에 섬·산·시·군 자동 기록",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Surface(
+                        color = if (highlightAutoScan) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = autoScanBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (highlightAutoScan) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "열기",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
