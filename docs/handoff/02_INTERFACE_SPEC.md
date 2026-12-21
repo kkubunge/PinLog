@@ -3,14 +3,26 @@
 ## 1. 데이터 모델 · Assets · 저장소 스키마
 - **저장 파일**: `appContext.filesDir/pinlog_data.json` (`Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }`) — 외부 유료 API 키 없음(무키 구조).
 - **루트 `PinLogDatabase`**: `version: Int = 1`, `logs: List<TravelLog>`, `customRegions: List<CustomRegion>`, `settings: PinLogSettings`
-- **`TravelLog`**: `id`, `regionId`(`"11000"`, `"39000"`, `"MT_BUKHANSAN"`, `"CUSTOM_xxxxxxxx"`), `provinceName`, `cityName`, `placeTitle`, `visitDate`(`YYYY-MM-DD`), `endDate`, `note`, `rating`(1~5), `tags`(프리셋 10종: `캠핑`, `골프`, `바다`, `산`, `맛집`, `카페`, `가족여행`, `혼여행`, `야경`, `드라이브`), `latitude?`, `longitude?`, `mediaItems: List<MediaItem>`, `createdAtMillis`, `updatedAtMillis`
+- **`TravelLog`**:
+  - `id`, `regionId`(`"11000"`, `"39000"`, `"IS_GULEOP"`, `"MT_BUKHANSAN"`, `"CUSTOM_<uuid8>"`)
+  - `provinceName`, `cityName`, `placeTitle`, `visitDate`(`YYYY-MM-DD`, 시작일), `endDate`(`YYYY-MM-DD`, 종료일 — 비어있으면 미디어 촬영일 범위에서 자동 도출)
+  - `note`, `rating`(1~5), `tags`(프리셋 10종: `캠핑`, `골프`, `바다`, `산`, `맛집`, `카페`, `가족여행`, `혼여행`, `야경`, `드라이브`)
+  - `latitude?`, `longitude?`, `mediaItems: List<MediaItem>` (기록당 최대 `MAX_MEDIA_ITEMS = 20`), `createdAtMillis`, `updatedAtMillis`
 - **`MediaItem`**: `id`, `localFileName`(`pin_<epochMs>_<uuid8>.<ext>`), `mediaType`(`IMAGE`/`VIDEO`), `latitude?`, `longitude?`, `takenAtMillis?`, `durationMs?`
-- **`CustomRegion`**: `id`(`CUSTOM_<uuid8>`), `category`(`SI_GUN`/`ISLAND`/`MOUNTAIN`), `provinceCode`, `name`, `latitude`, `longitude`, `radiusKm=2.0`
-- **`PinLogSettings`**: `autoCheckUpdateOnLaunch=true`, `skippedUpdateVersionCode=0`, `mapColorVisitedRegions=true`, `showPinLabels=true`, `themeMode=SYSTEM`
+- **`CustomRegion`**:
+  - `id`(`CUSTOM_<uuid8>`), `category`(`SI_GUN`/`ISLAND`/`MOUNTAIN`), `provinceCode`, `name`, `latitude`, `longitude`, `radiusKm=2.0`
+  - **중복 방지**: 동일 `provinceCode + category + cityName`(대소문자 무시) 존재 시 신규 생성 없이 기존 `KoreaRegion` 반환.
+  - **카테고리 자동 추론 (`LogEditorSheet`)**: 이름 끝이 `산/봉/오름/령/재` → `MOUNTAIN`, `도/섬` → `ISLAND`.
+- **`PinLogSettings`**: `autoCheckUpdateOnLaunch=true`, `skippedUpdateVersionCode=0`, `mapColorVisitedRegions=true`, `showPinLabels=true`, `themeMode=AppThemeMode.SYSTEM` (`SYSTEM` / `LIGHT` / `DARK`).
+- **여행 기간 계산 규격 (`TripDurationUtils`)**:
+  - `calculateDays(startDate, endDate)`: `Asia/Seoul` 기준 일수 차이 `+ 1` (최소 1일, 1일=`"당일치기"`, N일=`"(N-1)박 N일"`).
+  - `resolveLogDateRange(log)`: `endDate` 미지정 기존 기록도 `mediaItems.takenAtMillis` 최소~최대 날짜가 `visitDate`와 30일 이내면 자동 기간으로 반영.
 - **Assets 지리 데이터**:
-  - `korea_map_provinces.json`: 17개 시·도 `{ code, name, shortName, centerLat, centerLng, polygons: [[[lng, lat], ...]] }`
+  - `korea_map_provinces.json`: 17개 시·도 `{ code, name, shortName, centerLat, centerLng, polygons: [[[lng, lat], ...]] }` (경북 `37`에 독도 미니 폴리곤 포함)
   - `korea_regions.json`: 377개 지역 (`SI_GUN` 159 / 대형 `ISLAND` 7 / 반경 `ISLAND` 96 / `MOUNTAIN` 115) — **좌표 순서는 GeoJSON `[longitude, latitude]`!**
-- **미디어 저장**: `filesDir/media/pin_<epochMs>_<uuid8>.<ext>` (리사이징 없이 32KB 버퍼 원본 복사).
+- **미디어 저장 및 내장 갤러리 쿼리**:
+  - 저장 경로: `filesDir/media/pin_<epochMs>_<uuid8>.<ext>` (리사이징 없이 32KB 버퍼 원본 복사).
+  - 내장 갤러리(`MediaGalleryPickerDialog.queryDeviceGallery`): `MediaStore.Images` + `MediaStore.Video` 전체 무제한 조회, `DATE_TAKEN`(ms→s) 우선 / `DATE_ADDED` 폴백 내림차순 정렬.
 
 ## 2. 외부 API 호출 규격
 
@@ -24,11 +36,12 @@
 - `GITHUB_REPO = "kkubunge/PinLog"`, `APK_ASSET_NAME = "PinLog-debug.apk"`.
 - 1차 `releases/download/latest/version.json?t={epochMs}` (`connect 15s / read 60s`) → 2차 `api.github.com/repos/kkubunge/PinLog/releases/tags/latest` 폴백.
 - 캐시: `cacheDir/updates/PinLog-update.apk(.part)` (`>= 100KB` 검증 후 `FileProvider` `ACTION_VIEW`).
+- UI 진입점: 메인 상단 `UpdateBannerCard` 및 설정 화면 내 별도 `업데이트` 서브 카테고리(`showUpdateCategory` → `UpdateCenterCard`).
 
 ## 3. Android Intent · 권한 · FileProvider
-- **권한**: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_MEDIA_LOCATION`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_EXTERNAL_STORAGE`(<=32), `REQUEST_INSTALL_PACKAGES`.
+- **권한**: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_MEDIA_LOCATION`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_EXTERNAL_STORAGE`(`maxSdkVersion="32"`), `REQUEST_INSTALL_PACKAGES`.
 - **수신 Intent (`MainActivity`, `singleTask`)**: `ACTION_SEND`(`image/*`, `video/*`), `ACTION_SEND_MULTIPLE`(`image/*`, `video/*`, `*/*`), `EXTRA_STREAM` + `clipData` 합산 최대 20개.
-- **발신 Intent**: 백업 내보내기 `cacheDir/exports/PinLog-backup.json` → `FileProvider` `ACTION_SEND`(`application/json`, **JSON 메타 전용, 미디어 바이너리 미포함**).
+- **발신 Intent**: 백업 내보내기 `cacheDir/exports/PinLog-backup.json` → `FileProvider` `ACTION_SEND`(`application/json`, `logs` + `customRegions` + `settings` 포함, **미디어 바이너리 미포함**). 복원 시 `migrateLegacyRegionIds()` + `customRegions` ID 병합 수행.
 - **FileProvider (`${applicationId}.fileprovider`)**: `cache-path`(`updates/`, `exports/`), `files-path`(`media/`).
 
 ## 4. 필요 API 키 · 토큰 · 시크릿 참조표 (평문 금지)
@@ -41,5 +54,5 @@
 ## 5. 타 프로젝트 이식 및 재사용 가이드
 1. **`KoreaMapCatalog` + `KoreaRegionResolver` + `assets/korea_*.json` (~324KB)**: 네트워크 없이 대한민국 377개 시·군·섬·산 GPS 매칭 및 주소 정규화 즉시 이식 가능.
 2. **`MediaMetadataExtractor` + `MediaGalleryPickerDialog`**: Android 10~15 Photo Picker EXIF GPS 유실 방어 모듈.
-3. **`KoreaIllustratedMap`**: 지도 SDK 무의존 경량 일러스트 벡터 지도 Compose 컴포넌트.
+3. **`KoreaIllustratedMap`**: 지도 SDK 무의존 경량 일러스트 벡터 지도 Compose 컴포넌트(라이트/다크 + 5종 마커).
 4. **`AppUpdater` + `UpdateComponents` + CI**: `GITHUB_REPO`, `APK_ASSET_NAME`만 교체해 이식.
