@@ -3,7 +3,7 @@
 ## 1. 프로젝트 개요
 - **목적**: 사진·동영상의 EXIF/ISO 6709 GPS와 촬영일을 자동 분석하여 외부 지도 SDK 없이 오프라인 대한민국 일러스트 벡터 지도(17개 시·도 + 377개 시·군·섬·산 + 사용자 커스텀 지역)에 여행 발자국 마커와 정복현황을 기록하는 Android 앱.
 - **패키지 / Application ID**: `com.kkubunge.pinlog`
-- **GitHub 저장소**: `https://github.com/kkubunge/PinLog.git` (기본 브랜치: `main`, 릴리스 APK: `PinLog-debug.apk`, 최신 빌드 기준: `v1.0.20 / #120`)
+- **GitHub 저장소**: `https://github.com/kkubunge/PinLog.git` (기본 브랜치: `main`, 릴리스 APK: `PinLog-debug.apk`, 최신 빌드 기준: `v1.0.21 / #121`)
 
 ## 2. 실행 및 빌드 환경
 
