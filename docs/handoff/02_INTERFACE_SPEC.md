@@ -1,0 +1,45 @@
+# 02. PinLog 인터페이스 및 프로토콜 명세
+
+## 1. 데이터 모델 · Assets · 저장소 스키마
+- **저장 파일**: `appContext.filesDir/pinlog_data.json` (`Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }`) — 외부 유료 API 키 없음(무키 구조).
+- **루트 `PinLogDatabase`**: `version: Int = 1`, `logs: List<TravelLog>`, `customRegions: List<CustomRegion>`, `settings: PinLogSettings`
+- **`TravelLog`**: `id`, `regionId`(`"11000"`, `"39000"`, `"MT_BUKHANSAN"`, `"CUSTOM_xxxxxxxx"`), `provinceName`, `cityName`, `placeTitle`, `visitDate`(`YYYY-MM-DD`), `endDate`, `note`, `rating`(1~5), `tags`(프리셋 10종: `캠핑`, `골프`, `바다`, `산`, `맛집`, `카페`, `가족여행`, `혼여행`, `야경`, `드라이브`), `latitude?`, `longitude?`, `mediaItems: List<MediaItem>`, `createdAtMillis`, `updatedAtMillis`
+- **`MediaItem`**: `id`, `localFileName`(`pin_<epochMs>_<uuid8>.<ext>`), `mediaType`(`IMAGE`/`VIDEO`), `latitude?`, `longitude?`, `takenAtMillis?`, `durationMs?`
+- **`CustomRegion`**: `id`(`CUSTOM_<uuid8>`), `category`(`SI_GUN`/`ISLAND`/`MOUNTAIN`), `provinceCode`, `name`, `latitude`, `longitude`, `radiusKm=2.0`
+- **`PinLogSettings`**: `autoCheckUpdateOnLaunch=true`, `skippedUpdateVersionCode=0`, `mapColorVisitedRegions=true`, `showPinLabels=true`, `themeMode=SYSTEM`
+- **Assets 지리 데이터**:
+  - `korea_map_provinces.json`: 17개 시·도 `{ code, name, shortName, centerLat, centerLng, polygons: [[[lng, lat], ...]] }`
+  - `korea_regions.json`: 377개 지역 (`SI_GUN` 159 / 대형 `ISLAND` 7 / 반경 `ISLAND` 96 / `MOUNTAIN` 115) — **좌표 순서는 GeoJSON `[longitude, latitude]`!**
+- **미디어 저장**: `filesDir/media/pin_<epochMs>_<uuid8>.<ext>` (리사이징 없이 32KB 버퍼 원본 복사).
+
+## 2. 외부 API 호출 규격
+
+### 2.1 OpenStreetMap Nominatim 역지오코딩 (`KoreaRegionResolver`)
+- **호출 조건**: `Geocoder.isPresent()`가 false이거나 `Android Geocoder`가 3초 내 응답 실패할 때만 보조 폴백.
+- **요청**: `GET https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat:.6f}&lon={lng:.6f}&zoom=16&addressdetails=1&accept-language=ko`
+- **필수 헤더**: `User-Agent: PinLogAndroid/1.0 (https://github.com/kkubunge/PinLog)`
+- **타임아웃**: OkHttp `connect 4s / read 4s` + 코루틴 `withTimeoutOrNull(3000L)` (Android Geocoder도 3초 제한).
+
+### 2.2 GitHub Releases 인앱 업데이터 (`AppUpdater`)
+- `GITHUB_REPO = "kkubunge/PinLog"`, `APK_ASSET_NAME = "PinLog-debug.apk"`.
+- 1차 `releases/download/latest/version.json?t={epochMs}` (`connect 15s / read 60s`) → 2차 `api.github.com/repos/kkubunge/PinLog/releases/tags/latest` 폴백.
+- 캐시: `cacheDir/updates/PinLog-update.apk(.part)` (`>= 100KB` 검증 후 `FileProvider` `ACTION_VIEW`).
+
+## 3. Android Intent · 권한 · FileProvider
+- **권한**: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_MEDIA_LOCATION`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_EXTERNAL_STORAGE`(<=32), `REQUEST_INSTALL_PACKAGES`.
+- **수신 Intent (`MainActivity`, `singleTask`)**: `ACTION_SEND`(`image/*`, `video/*`), `ACTION_SEND_MULTIPLE`(`image/*`, `video/*`, `*/*`), `EXTRA_STREAM` + `clipData` 합산 최대 20개.
+- **발신 Intent**: 백업 내보내기 `cacheDir/exports/PinLog-backup.json` → `FileProvider` `ACTION_SEND`(`application/json`, **JSON 메타 전용, 미디어 바이너리 미포함**).
+- **FileProvider (`${applicationId}.fileprovider`)**: `cache-path`(`updates/`, `exports/`), `files-path`(`media/`).
+
+## 4. 필요 API 키 · 토큰 · 시크릿 참조표 (평문 금지)
+
+| 항목 | 용도 | 저장 위치 | 비고 |
+| :--- | :--- | :--- | :--- |
+| 외부 API 키 | 불필요 | 없음 | 오프라인 벡터 지도 + 무료 Geocoder/Nominatim |
+| `app/debug.keystore` | GitHub Actions 고정 디버그 서명 키 | 저장소 커밋 (`!debug.keystore`) | 교체 금지 |
+
+## 5. 타 프로젝트 이식 및 재사용 가이드
+1. **`KoreaMapCatalog` + `KoreaRegionResolver` + `assets/korea_*.json` (~324KB)**: 네트워크 없이 대한민국 377개 시·군·섬·산 GPS 매칭 및 주소 정규화 즉시 이식 가능.
+2. **`MediaMetadataExtractor` + `MediaGalleryPickerDialog`**: Android 10~15 Photo Picker EXIF GPS 유실 방어 모듈.
+3. **`KoreaIllustratedMap`**: 지도 SDK 무의존 경량 일러스트 벡터 지도 Compose 컴포넌트.
+4. **`AppUpdater` + `UpdateComponents` + CI**: `GITHUB_REPO`, `APK_ASSET_NAME`만 교체해 이식.
