@@ -34,6 +34,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -76,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -91,6 +94,7 @@ import com.kkubunge.pinlog.model.MediaItem
 import com.kkubunge.pinlog.model.MediaType
 import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.TravelLog
+import com.kkubunge.pinlog.util.TagUtils
 import com.kkubunge.pinlog.util.TripDurationUtils
 import kotlinx.coroutines.launch
 import java.io.File
@@ -114,6 +118,8 @@ fun LogEditorSheet(
     onAddCustomRegion: (name: String, category: RegionCategory, provinceCode: String, lat: Double?, lng: Double?) -> KoreaRegion?,
     onDismiss: () -> Unit,
     onSave: (TravelLog) -> Unit,
+    /** 이 화면에서 새로 복사했지만 저장되지 않은 미디어 파일명(고아 파일) 정리 콜백 */
+    onDiscardMedia: (List<String>) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -147,8 +153,11 @@ fun LogEditorSheet(
     }
     var rating by remember { mutableIntStateOf(initialLog?.rating ?: 5) }
     var selectedTags by remember { mutableStateOf(initialLog?.tags?.toSet() ?: emptySet()) }
+    var customTagInput by remember { mutableStateOf("") }
     var note by remember { mutableStateOf(initialLog?.note.orEmpty()) }
     var mediaItems by remember { mutableStateOf(initialLog?.mediaItems ?: emptyList()) }
+    // 이 화면을 연 뒤 내부 저장소로 새로 복사한 파일명 (취소·제거 시 고아 파일 정리용)
+    var sessionAddedFileNames by remember { mutableStateOf(setOf<String>()) }
     var detectedLat by remember { mutableStateOf(initialLog?.latitude) }
     var detectedLng by remember { mutableStateOf(initialLog?.longitude) }
 
@@ -164,26 +173,44 @@ fun LogEditorSheet(
         placeTitle,
         note,
         mediaItems,
+        selectedTags,
         initialLog,
         preselectedRegion,
     ) {
         if (initialLog == null) {
-            mediaItems.isNotEmpty() || placeTitle.isNotBlank() || note.isNotBlank() ||
+            mediaItems.isNotEmpty() || placeTitle.isNotBlank() || note.isNotBlank() || selectedTags.isNotEmpty() ||
                 (selectedRegion != null && selectedRegion?.id != preselectedRegion?.id)
         } else {
             selectedRegion?.id != initialLog.regionId ||
                 placeTitle != initialLog.placeTitle ||
                 note != initialLog.note ||
-                mediaItems != initialLog.mediaItems
+                mediaItems != initialLog.mediaItems ||
+                selectedTags != initialLog.tags.toSet()
         }
+    }
+
+    // 저장 없이 닫을 때: 이 화면에서 새로 복사한 파일은 어디에도 참조되지 않으므로 모두 정리 대상
+    fun discardAndDismiss() {
+        if (sessionAddedFileNames.isNotEmpty()) {
+            onDiscardMedia(sessionAddedFileNames.toList())
+        }
+        onDismiss()
     }
 
     fun requestClose() {
         if (hasUnsavedChanges) {
             showDiscardConfirm = true
         } else {
-            onDismiss()
+            discardAndDismiss()
         }
+    }
+
+    fun addCustomTagsFromInput() {
+        val parsed = TagUtils.parseTags(customTagInput)
+        if (parsed.isNotEmpty()) {
+            selectedTags = selectedTags + parsed
+        }
+        customTagInput = ""
     }
 
     fun handlePickedUris(uris: List<Uri>) {
@@ -209,6 +236,7 @@ fun LogEditorSheet(
             }
 
             if (newlyAdded.isNotEmpty()) {
+                sessionAddedFileNames = sessionAddedFileNames + newlyAdded.map { it.localFileName }
                 val combinedMedia = mediaItems + newlyAdded
                 mediaItems = combinedMedia
                 val firstWithGps = newlyAdded.firstOrNull { it.latitude != null && it.longitude != null }
@@ -623,13 +651,14 @@ fun LogEditorSheet(
                 }
             }
 
-            // 5. 태그 칩
+            // 5. 태그 칩 (프리셋 10종 + 사용자 커스텀 태그 직접 입력)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "여행 테마 태그",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
+                val customTags = remember(selectedTags) { selectedTags.filterNot { it in presetTags } }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -643,6 +672,50 @@ fun LogEditorSheet(
                             },
                             label = { Text("#$tag") },
                         )
+                    }
+                    customTags.forEach { tag ->
+                        FilterChip(
+                            selected = true,
+                            onClick = { selectedTags = selectedTags - tag },
+                            label = { Text("#$tag") },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "태그 제거",
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            },
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = customTagInput,
+                        onValueChange = { next ->
+                            // 쉼표 입력 시 즉시 태그로 확정 (예: "올레길," → #올레길)
+                            if (next.endsWith(",")) {
+                                customTagInput = next
+                                addCustomTagsFromInput()
+                            } else {
+                                customTagInput = next.take(TagUtils.MAX_TAG_LENGTH * 3)
+                            }
+                        },
+                        label = { Text("나만의 태그 추가 (예: 올레길, 오름)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { addCustomTagsFromInput() }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = { addCustomTagsFromInput() },
+                        enabled = TagUtils.parseTags(customTagInput).isNotEmpty(),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("추가")
                     }
                 }
             }
@@ -668,6 +741,14 @@ fun LogEditorSheet(
                     val cleanEndDate = endDate.trim().ifBlank { cleanDate }.let {
                         if (it >= cleanDate) it else cleanDate
                     }
+                    // 입력창에 남아 있는 커스텀 태그도 저장에 포함
+                    val finalTags = (selectedTags + TagUtils.parseTags(customTagInput)).toList()
+                    // 이 화면에서 복사했지만 저장 목록에서 빠진 파일(X로 제거)은 고아 파일이므로 정리
+                    val keptFiles = mediaItems.map { it.localFileName }.toSet()
+                    val orphanFiles = sessionAddedFileNames.filterNot { it in keptFiles }
+                    if (orphanFiles.isNotEmpty()) {
+                        onDiscardMedia(orphanFiles)
+                    }
                     val log = TravelLog(
                         id = initialLog?.id ?: UUID.randomUUID().toString(),
                         regionId = region.id,
@@ -678,7 +759,7 @@ fun LogEditorSheet(
                         endDate = cleanEndDate,
                         note = note.trim(),
                         rating = rating,
-                        tags = selectedTags.toList(),
+                        tags = finalTags,
                         latitude = detectedLat ?: region.centerLat,
                         longitude = detectedLng ?: region.centerLng,
                         mediaItems = mediaItems,
@@ -718,7 +799,7 @@ fun LogEditorSheet(
                 TextButton(
                     onClick = {
                         showDiscardConfirm = false
-                        onDismiss()
+                        discardAndDismiss()
                     },
                 ) {
                     Text("닫기", color = MaterialTheme.colorScheme.error)

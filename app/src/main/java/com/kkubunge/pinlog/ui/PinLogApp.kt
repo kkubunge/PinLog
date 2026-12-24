@@ -8,14 +8,18 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -24,6 +28,7 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -68,6 +73,8 @@ import com.kkubunge.pinlog.ui.settings.SettingsScreen
 import com.kkubunge.pinlog.ui.theme.CoralPin
 import com.kkubunge.pinlog.ui.theme.PinLogTheme
 import com.kkubunge.pinlog.update.AppUpdater
+import com.kkubunge.pinlog.util.MapMarkerKind
+import com.kkubunge.pinlog.util.resolveMarkerKind
 
 private enum class PinLogTab(val label: String, val icon: ImageVector) {
     MAP("지도", Icons.Default.Map),
@@ -98,6 +105,7 @@ fun PinLogApp(
     var editorPreselectedRegion by remember { mutableStateOf<KoreaRegion?>(null) }
     var editorInitialSharedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var viewingMedia by remember { mutableStateOf<Pair<MediaItem, TravelLog>?>(null) }
+    var markerFilter by remember { mutableStateOf<Set<MapMarkerKind>>(emptySet()) }
 
     // 외부 갤러리 앱에서 '공유 -> PinLog'로 넘어온 사진·동영상을 즉시 새 기록 화면으로 연결
     LaunchedEffect(sharedPayload?.requestId) {
@@ -250,9 +258,16 @@ fun PinLogApp(
             ) {
                 when (currentTab) {
                     PinLogTab.MAP -> {
+                        // 지도 상단 마커 종류 필터 (비어 있으면 전체). 마커 모양 판정과 같은 규칙(resolveMarkerKind)을 사용
+                        val markerKindCounts = remember(summaries) {
+                            summaries.groupingBy { resolveMarkerKind(it) }.eachCount()
+                        }
+                        val filteredSummaries = remember(summaries, markerFilter) {
+                            if (markerFilter.isEmpty()) summaries else summaries.filter { resolveMarkerKind(it) in markerFilter }
+                        }
                         KoreaIllustratedMap(
                             provinces = repository.catalog.provinces,
-                            summaries = summaries,
+                            summaries = filteredSummaries,
                             selectedRegionId = activeRegionId,
                             colorVisitedRegions = db.settings.mapColorVisitedRegions,
                             showPinLabels = db.settings.showPinLabels,
@@ -260,6 +275,19 @@ fun PinLogApp(
                             onPinClick = { summary -> activeRegionId = summary.region.id },
                             modifier = Modifier.fillMaxSize(),
                         )
+                        if (summaries.isNotEmpty()) {
+                            MapMarkerFilterBar(
+                                selected = markerFilter,
+                                counts = markerKindCounts,
+                                onToggle = { kind ->
+                                    markerFilter = if (kind in markerFilter) markerFilter - kind else markerFilter + kind
+                                },
+                                onClear = { markerFilter = emptySet() },
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(top = 10.dp, start = 10.dp, end = 64.dp),
+                            )
+                        }
                     }
 
                     PinLogTab.ARCHIVE -> {
@@ -307,6 +335,11 @@ fun PinLogApp(
                             },
                             onExportBackupJson = repository::exportBackupJson,
                             onImportBackupJson = repository::importBackupJson,
+                            onExportBackupZip = { output ->
+                                repository.awaitPendingWrites()
+                                repository.exportBackupZip(output)
+                            },
+                            onImportBackupZip = { input -> repository.importBackupZip(input) },
                             onCheckUpdate = { updater.checkForUpdate(silentIfUpToDate = false) },
                             onStartUpdate = { updater.startDownloadAndInstall(it) },
                             onRetryInstall = { info, path -> updater.triggerInstallAgain(info, path) },
@@ -375,6 +408,7 @@ fun PinLogApp(
                 editorPreselectedRegion = null
                 editorInitialSharedUris = emptyList()
             },
+            onDiscardMedia = { fileNames -> repository.deleteUnreferencedMediaFiles(fileNames) },
         )
     }
 
@@ -386,5 +420,57 @@ fun PinLogApp(
             title = parentLog.placeTitle.ifBlank { "${parentLog.cityName} · ${parentLog.visitDate}" },
             onDismiss = { viewingMedia = null },
         )
+    }
+}
+
+/**
+ * 지도 상단 마커 종류 필터 칩 바 (전체 / 시·군 / 산 / 섬 / #캠핑 / #골프, 다중 선택).
+ * 기록이 없는 종류는 숨기고, 선택이 비어 있으면 전체 표시.
+ */
+@Composable
+private fun MapMarkerFilterBar(
+    selected: Set<MapMarkerKind>,
+    counts: Map<MapMarkerKind, Int>,
+    onToggle: (MapMarkerKind) -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val available = MapMarkerKind.entries.filter { (counts[it] ?: 0) > 0 }
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        shadowElevation = 2.dp,
+        modifier = modifier,
+    ) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            item(key = "ALL") {
+                FilterChip(
+                    selected = selected.isEmpty(),
+                    onClick = onClear,
+                    label = { Text("전체", style = MaterialTheme.typography.labelMedium) },
+                    modifier = Modifier.height(30.dp),
+                )
+            }
+            items(available, key = { it.name }) { kind ->
+                val isOn = kind in selected
+                FilterChip(
+                    selected = isOn,
+                    onClick = { onToggle(kind) },
+                    label = {
+                        Text(
+                            text = "${kind.label} ${counts[kind] ?: 0}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isOn) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    },
+                    modifier = Modifier.height(30.dp),
+                )
+            }
+        }
     }
 }

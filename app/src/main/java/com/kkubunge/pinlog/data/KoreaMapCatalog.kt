@@ -52,7 +52,8 @@ private data class RegionAssetDto(
 )
 
 /**
- * 대한민국 17개 시·도 일러스트 지도 폴리곤 및 167개 시·군 마스터 카탈로그.
+ * 대한민국 17개 시·도 일러스트 지도 폴리곤 및 377개 지역(시·군 159 / 대형 섬 7 / 개별 섬 96 / 명산 115) 마스터 카탈로그.
+ * 사용자가 직접 추가한 `CustomRegion`은 [setCustomRegions]로 런타임에 합쳐진다.
  */
 class KoreaMapCatalog private constructor(
     val provinces: List<KoreaProvince>,

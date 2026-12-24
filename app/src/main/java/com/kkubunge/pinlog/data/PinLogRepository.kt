@@ -13,20 +13,34 @@ import com.kkubunge.pinlog.model.PinLogSettings
 import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.model.TravelLog
+import com.kkubunge.pinlog.util.BackupArchive
 import com.kkubunge.pinlog.util.TravelLogMerger
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 여행 기록 JSON 데이터베이스와 내부 미디어 파일(사진/동영상)을 영속 관리하는 저장소.
+ *
+ * 저장 방식(쓰기 지연/병합):
+ * - 모든 변경은 `@Synchronized` 블록에서 메모리 상태([database]/[regionSummaries])에 즉시 반영된다.
+ * - 디스크 쓰기는 `Dispatchers.IO` 전용 스코프에서 [persistMutex]로 직렬화되며, 연속 변경은 마지막 스냅샷만 기록한다
+ *   (`pendingSnapshot` 병합). 메인 스레드 파일 I/O 제거 + 대량 변경 시 쓰기 횟수 절감.
  */
 class PinLogRepository(
     private val appContext: Context,
@@ -40,6 +54,10 @@ class PinLogRepository(
 
     private val dbFile: File = File(appContext.filesDir, "pinlog_data.json")
     val mediaDir: File = File(appContext.filesDir, "media").apply { mkdirs() }
+
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistMutex = Mutex()
+    private val pendingSnapshot = AtomicReference<PinLogDatabase?>(null)
 
     private val _database = MutableStateFlow(
         loadDatabase().also { loaded -> catalog.setCustomRegions(loaded.customRegions) },
@@ -82,14 +100,34 @@ class PinLogRepository(
         return db.copy(logs = migratedLogs)
     }
 
+    /**
+     * 메모리 상태를 즉시 갱신하고 디스크 쓰기는 IO 스코프로 넘긴다(쓰기 병합).
+     */
     @Synchronized
     private fun saveDatabase(updated: PinLogDatabase) {
         catalog.setCustomRegions(updated.customRegions)
         _database.value = updated
         _regionSummaries.value = buildSummaries(updated.logs)
+        pendingSnapshot.set(updated)
+        persistScope.launch { flushPendingSnapshot() }
+    }
+
+    private suspend fun flushPendingSnapshot() {
+        persistMutex.withLock {
+            val snapshot = pendingSnapshot.getAndSet(null) ?: return
+            writeDatabaseFile(snapshot)
+        }
+    }
+
+    /** 대기 중인 디스크 쓰기를 모두 마칠 때까지 기다린다(백업 직전 등 디스크 일관성이 필요할 때). */
+    suspend fun awaitPendingWrites() {
+        flushPendingSnapshot()
+    }
+
+    private fun writeDatabaseFile(snapshot: PinLogDatabase) {
         runCatching {
             val tmp = File(appContext.filesDir, "pinlog_data.json.tmp")
-            tmp.writeText(json.encodeToString(updated), Charsets.UTF_8)
+            tmp.writeText(json.encodeToString(snapshot), Charsets.UTF_8)
             if (!tmp.renameTo(dbFile)) {
                 tmp.copyTo(dbFile, overwrite = true)
                 tmp.delete()
@@ -190,6 +228,7 @@ class PinLogRepository(
         }.getOrDefault("")
     }
 
+    @Synchronized
     fun addCustomRegion(
         name: String,
         category: RegionCategory,
@@ -232,21 +271,31 @@ class PinLogRepository(
     /**
      * 여러 여행 기록을 단일 락 안에서 원자적으로 병합·저장한다.
      * 자동 스캔 등 대량 등록 시 파일 쓰기 횟수와 동시성 경쟁 조건을 줄인다.
+     * 기존 기록을 덮어쓰며 빠진 미디어 파일은 다른 기록이 참조하지 않을 때만 삭제한다(수정 화면에서 X로 제거한 사진 등).
      */
     @Synchronized
     fun upsertLogsBatch(logsToUpsert: List<TravelLog>) {
         if (logsToUpsert.isEmpty()) return
         val current = _database.value
         val updatedLogs = current.logs.toMutableList()
+        val droppedFiles = HashSet<String>()
         for (log in logsToUpsert) {
             val existingIdx = updatedLogs.indexOfFirst { it.id == log.id }
             if (existingIdx >= 0) {
+                val previous = updatedLogs[existingIdx]
+                val keptFiles = log.mediaItems.map { it.localFileName }.toSet()
+                previous.mediaItems.forEach { item ->
+                    if (item.localFileName !in keptFiles) droppedFiles.add(item.localFileName)
+                }
                 updatedLogs[existingIdx] = log
             } else {
                 updatedLogs.add(0, log)
             }
         }
         saveDatabase(current.copy(logs = updatedLogs))
+        if (droppedFiles.isNotEmpty()) {
+            deleteFilesIfUnreferenced(droppedFiles, updatedLogs)
+        }
     }
 
     /**
@@ -268,36 +317,78 @@ class PinLogRepository(
             .map { if (it.id == primaryLogId) result.merged else it }
 
         val beforeFiles = (listOf(primary) + others).flatMap { it.mediaItems }.map { it.localFileName }.toSet()
-        val stillReferencedFiles = updatedLogs.flatMap { it.mediaItems }.map { it.localFileName }.toSet()
         saveDatabase(current.copy(logs = updatedLogs))
-        (beforeFiles - stillReferencedFiles).forEach { name ->
-            if (name.isNotBlank()) File(mediaDir, name).delete()
-        }
+        deleteFilesIfUnreferenced(beforeFiles, updatedLogs)
         return result
     }
 
+    @Synchronized
     fun deleteLog(logId: String) {
         val current = _database.value
         val target = current.logs.firstOrNull { it.id == logId } ?: return
         val remaining = current.logs.filterNot { it.id == logId }
-        val stillReferencedFiles = remaining.flatMap { it.mediaItems }.map { it.localFileName }.toSet()
-        target.mediaItems.forEach { item ->
-            if (item.localFileName !in stillReferencedFiles) {
-                File(mediaDir, item.localFileName).delete()
-            }
-        }
         saveDatabase(current.copy(logs = remaining))
+        deleteFilesIfUnreferenced(target.mediaItems.map { it.localFileName }.toSet(), remaining)
     }
 
+    @Synchronized
     fun updateSettings(transform: (PinLogSettings) -> PinLogSettings) {
         val current = _database.value
         saveDatabase(current.copy(settings = transform(current.settings)))
+    }
+
+    /**
+     * 기록 작성 화면에서 복사해 두었다가 저장되지 않은(작성 취소·첨부 제거) 미디어 파일을 지운다.
+     * 어떤 기록이든 참조 중인 파일은 절대 지우지 않는다.
+     */
+    @Synchronized
+    fun deleteUnreferencedMediaFiles(fileNames: Collection<String>) {
+        if (fileNames.isEmpty()) return
+        deleteFilesIfUnreferenced(fileNames.toSet(), _database.value.logs)
+    }
+
+    private fun deleteFilesIfUnreferenced(candidates: Set<String>, logs: List<TravelLog>) {
+        if (candidates.isEmpty()) return
+        val stillReferenced = logs.asSequence().flatMap { it.mediaItems.asSequence() }.map { it.localFileName }.toHashSet()
+        val toDelete = candidates.filter { it.isNotBlank() && it !in stillReferenced }
+        if (toDelete.isEmpty()) return
+        persistScope.launch {
+            toDelete.forEach { name -> runCatching { File(mediaDir, name).delete() } }
+        }
+    }
+
+    /**
+     * 어떤 기록에서도 참조하지 않는 `media/` 고아 파일을 백그라운드에서 정리한다.
+     * 작성 중(아직 저장 전)인 기록이나 자동 스캔이 막 복사한 파일을 지우지 않도록
+     * 마지막 수정 시각이 [minAgeMillis]보다 오래된 파일만 대상으로 한다.
+     */
+    fun cleanupOrphanMediaAsync(minAgeMillis: Long = DEFAULT_ORPHAN_MIN_AGE_MILLIS) {
+        persistScope.launch {
+            runCatching {
+                val referenced = _database.value.logs
+                    .asSequence()
+                    .flatMap { it.mediaItems.asSequence() }
+                    .map { it.localFileName }
+                    .toHashSet()
+                val threshold = System.currentTimeMillis() - minAgeMillis
+                mediaDir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name !in referenced && file.lastModified() < threshold) {
+                        file.delete()
+                    }
+                }
+            }
+        }
     }
 
     fun exportBackupJson(): String = json.encodeToString(_database.value)
 
     fun importBackupJson(rawJson: String): Result<Int> = runCatching {
         val imported = migrateLegacyRegionIds(json.decodeFromString<PinLogDatabase>(rawJson))
+        mergeImportedDatabase(imported)
+    }
+
+    @Synchronized
+    private fun mergeImportedDatabase(imported: PinLogDatabase): Int {
         val mergedCustoms = (_database.value.customRegions + imported.customRegions)
             .associateBy { it.id }
             .values
@@ -318,6 +409,66 @@ class PinLogRepository(
                 customRegions = mergedCustoms,
             ),
         )
-        addedOrUpdated
+        return addedOrUpdated
+    }
+
+    data class BackupExportStats(
+        val logCount: Int,
+        val mediaWritten: Int,
+        val mediaMissing: Int,
+        val bytesWritten: Long,
+    )
+
+    /**
+     * 기록 JSON + 참조 중인 모든 사진·동영상을 하나의 ZIP으로 [output]에 스트리밍 기록한다.
+     * (캐시 복제 없이 SAF `CreateDocument` 스트림에 바로 쓰므로 미디어가 수 GB여도 저장 공간을 두 배로 쓰지 않는다.)
+     */
+    suspend fun exportBackupZip(output: OutputStream): Result<BackupExportStats> = withContext(Dispatchers.IO) {
+        runCatching {
+            val snapshot = _database.value
+            val mediaFiles = snapshot.logs
+                .asSequence()
+                .flatMap { it.mediaItems.asSequence() }
+                .map { it.localFileName }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .map { File(mediaDir, it) }
+                .toList()
+            val stats = output.use { BackupArchive.write(it, json.encodeToString(snapshot), mediaFiles) }
+            BackupExportStats(
+                logCount = snapshot.logs.size,
+                mediaWritten = stats.mediaWritten,
+                mediaMissing = stats.mediaMissing,
+                bytesWritten = stats.bytesWritten,
+            )
+        }
+    }
+
+    /**
+     * 통합 ZIP 백업을 복원한다. JSON 파싱이 성공한 뒤에만 미디어 파일을 `media/`로 옮기며,
+     * 복원 기록이 참조하는 파일만 가져온다. 실패 시 임시 폴더를 정리한다.
+     */
+    suspend fun importBackupZip(input: InputStream): Result<Int> = withContext(Dispatchers.IO) {
+        val tmpDir = File(appContext.cacheDir, "import_tmp_${System.currentTimeMillis()}")
+        runCatching {
+            val parsed = input.use { BackupArchive.read(it, tmpDir) }
+            val imported = migrateLegacyRegionIds(json.decodeFromString<PinLogDatabase>(parsed.databaseJson))
+            val referenced = imported.logs.asSequence().flatMap { it.mediaItems.asSequence() }.map { it.localFileName }.toHashSet()
+            parsed.extractedFiles.forEach { file ->
+                if (file.name in referenced) {
+                    val dest = File(mediaDir, file.name)
+                    if (!file.renameTo(dest)) {
+                        file.copyTo(dest, overwrite = true)
+                    }
+                }
+            }
+            mergeImportedDatabase(imported)
+        }.also {
+            runCatching { tmpDir.deleteRecursively() }
+        }
+    }
+
+    companion object {
+        const val DEFAULT_ORPHAN_MIN_AGE_MILLIS = 24L * 60L * 60L * 1000L
     }
 }

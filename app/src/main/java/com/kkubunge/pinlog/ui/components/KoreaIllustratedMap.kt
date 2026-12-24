@@ -59,11 +59,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.kkubunge.pinlog.model.KoreaProvince
 import com.kkubunge.pinlog.model.LatLngPoint
-import com.kkubunge.pinlog.model.RegionCategory
 import com.kkubunge.pinlog.model.RegionSummary
 import com.kkubunge.pinlog.ui.theme.CoralPin
 import com.kkubunge.pinlog.ui.theme.DeepTeal
 import com.kkubunge.pinlog.ui.theme.MintVisited
+import com.kkubunge.pinlog.util.MapMarkerKind
+import com.kkubunge.pinlog.util.resolveMarkerKind
 import kotlin.math.cos
 import kotlin.math.roundToInt
 
@@ -524,29 +525,11 @@ private val visitPinPalette = listOf(
     Color(0xFF8B5CF6), // 5회+: + 로열 퍼플
 )
 
-private enum class MapMarkerShape {
-    PIN,
-    MOUNTAIN,
-    ISLAND,
-    CAMPING,
-    GOLF,
-}
+// 마커 모양 판정 규칙은 지도 상단 카테고리 필터와 공유하기 위해 util/MapMarkerKind.kt 로 분리했다.
+// (우선순위: 최신 로그 태그 골프>캠핑 → 전체 로그 태그 → ISLAND > MOUNTAIN > SI_GUN — 변경 금지)
+private typealias MapMarkerShape = MapMarkerKind
 
-private fun resolveMarkerShape(summary: RegionSummary): MapMarkerShape {
-    val latestTags = summary.logs.firstOrNull()?.tags.orEmpty()
-    if (latestTags.any { it.contains("골프") }) return MapMarkerShape.GOLF
-    if (latestTags.any { it.contains("캠핑") }) return MapMarkerShape.CAMPING
-
-    val allTags = summary.logs.flatMap { it.tags }
-    if (allTags.any { it.contains("골프") }) return MapMarkerShape.GOLF
-    if (allTags.any { it.contains("캠핑") }) return MapMarkerShape.CAMPING
-
-    return when (summary.region.category) {
-        RegionCategory.ISLAND -> MapMarkerShape.ISLAND
-        RegionCategory.MOUNTAIN -> MapMarkerShape.MOUNTAIN
-        RegionCategory.SI_GUN -> MapMarkerShape.PIN
-    }
-}
+private fun resolveMarkerShape(summary: RegionSummary): MapMarkerShape = resolveMarkerKind(summary)
 
 @Composable
 private fun RegionPinLabel(

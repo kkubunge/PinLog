@@ -26,7 +26,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleShareIntent(intent)
+        // 프로세스 재생성(savedInstanceState != null) 시에는 이미 처리한 공유 인텐트를 다시 열지 않는다.
+        if (savedInstanceState == null) {
+            handleShareIntent(intent)
+        }
 
         setContent {
             PinLogApp(
@@ -51,10 +54,19 @@ class MainActivity : ComponentActivity() {
         app.updater.resumePendingInstallIfPermitted()
     }
 
+    /**
+     * 외부 갤러리 `공유 → PinLog` 인텐트를 1회만 소비한다.
+     * - 최근 앱 목록에서 복귀(`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`)한 경우는 과거 공유 인텐트가 재전달되므로 무시.
+     * - 처리 후 `action`/`EXTRA_STREAM`/`clipData`를 비워 같은 인텐트 객체가 다시 평가돼도 재진입하지 않게 한다.
+     */
     private fun handleShareIntent(intent: Intent?) {
         if (intent == null) return
         val action = intent.action
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
+            clearShareIntent(intent)
+            return
+        }
 
         val uris = LinkedHashSet<Uri>()
         when (action) {
@@ -93,5 +105,12 @@ class MainActivity : ComponentActivity() {
                 uris = uris.toList().take(20),
             )
         }
+        clearShareIntent(intent)
+    }
+
+    private fun clearShareIntent(intent: Intent) {
+        intent.action = null
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        intent.clipData = null
     }
 }

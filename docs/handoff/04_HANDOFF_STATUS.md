@@ -1,4 +1,4 @@
-# 04. PinLog 작업 인계서 (기준일: 2026-12-21)
+# 04. PinLog 작업 인계서 (기준일: 2026-12-24)
 
 ## 1. 최신 릴리스 및 개발 이력 요약
 - **최신 배포 APK**: **PinLog v1.0.21 (빌드 #121, 커밋 `ed33205`)** — `https://github.com/kkubunge/PinLog/releases/tag/latest`
