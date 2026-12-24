@@ -42,12 +42,23 @@
 - 대안 비교: ① 자동 병합 → 사용자가 일부러 나눈 기록(같은 날 다른 장소)까지 합쳐질 위험, ② 수정 화면에서 다른 기록 가져오기 → 진입 경로가 복잡. **탐지는 자동, 실행은 사용자 확인**인 방식을 채택.
 - 사진 유실 방지를 위해 합친 미디어가 20개(편집기 `MAX_MEDIA_ITEMS`)를 넘으면 잘라내지 않고 거부한다. 기본 대표는 태그가 있는 기록 → 사진이 많은 기록 순(마커가 `#캠핑`/`#골프` 아이콘을 유지하도록).
 
+### ADR-11. 통합 ZIP 백업을 SAF `CreateDocument` 스트리밍으로 구현 (v1.0.24)
+- 대안 비교: ① 기존 JSON처럼 `cacheDir/exports/`에 ZIP을 만든 뒤 `ACTION_SEND` 공유 → 미디어가 수 GB면 캐시에 복제본이 생겨 저장 공간 2배·공유 대상 앱 크기 제한에 걸림, ② `MediaStore` Downloads에 직접 기록 → API 29 미만(`minSdk 24`) 분기 필요·사용자 위치 선택 불가, ③ **`CreateDocument` 출력 스트림에 `ZipOutputStream`으로 바로 기록** → 복제 없음, 사용자가 내 파일/Drive 등 위치 선택, 실패 시 `deleteDocument`로 불완전 파일 제거. ③ 채택.
+- 복원은 `cacheDir/import_tmp_*`에 먼저 풀고 JSON 파싱 성공 후에만 `media/`로 이동(실패 시 임시 폴더 삭제). `BackupArchive`는 Android 무의존 순수 JVM으로 분리해 단위 테스트(라운드트립·Zip Slip·JSON 누락)로 검증. 기존 `기록만 공유 (JSON)`과 JSON 가져오기는 호환 유지(헤더 자동 판별).
+
+### ADR-12. 저장소 쓰기 지연(write-behind) 전환 + 고아 미디어 3중 정리 (v1.0.24)
+- 대안 비교: ① 모든 저장소 메서드를 `suspend`로 바꾸고 호출부를 코루틴화 → UI 호출부 10여 곳 수정·회귀 범위 큼, ② 호출부 유지 + 메모리 상태는 `@Synchronized`로 즉시 갱신하고 **디스크 쓰기만 `Dispatchers.IO` 스코프에서 `Mutex` 직렬화 + 마지막 스냅샷만 기록**(연속 변경 병합). ② 채택 — UI는 즉시 반영, 메인 스레드 I/O 제거, 자동 스캔 대량 upsert 시 쓰기 횟수 감소. 트레이드오프: 저장 직후 프로세스 강제 종료 시 수 ms 유실 가능(백업 직전 `awaitPendingWrites()`).
+- 고아 미디어: 작성 취소·첨부 제거 시 세션 복사 파일 즉시 삭제(`onDiscardMedia` → `deleteUnreferencedMediaFiles`, 참조 중 파일은 보호) / `upsertLogsBatch`에서 이전 버전 대비 빠진 파일 정리 / 앱 시작 시 `cleanupOrphanMediaAsync(24h)` — 작성 중·자동 스캔 직후 파일을 지우지 않도록 **24시간 나이 임계값**을 둠(임계값을 줄이면 편집 중 파일이 사라질 수 있음).
+
+### ADR-13. 마커 종류 판정 규칙을 `util/MapMarkerKind.kt`로 분리해 지도·필터 공유 (v1.0.24)
+- 대안 비교: ① `PinLogApp`에서 `RegionCategory`/태그로 별도 필터 로직 작성 → 지도 마커 모양 규칙과 어긋날 위험, ② **`resolveMarkerShape`를 UI 무의존 `resolveMarkerKind`로 이동하고 `KoreaIllustratedMap`은 `private typealias MapMarkerShape = MapMarkerKind`로 기존 코드 그대로 참조**. ② 채택 — 필터 결과 = 화면 마커 모양, 우선순위 로직 불변(테스트로 고정). 필터는 다중 선택·세션 메모리(미영속)이며 기록이 없는 종류 칩은 숨김.
+
 ## 2. 건드리면 안 되는 제약 (Do Not Touch)
 
 1. **지도 라벨·핀 레이어 분리 (`KoreaIllustratedMap.kt`)**:
    - 모든 `RegionPinLabel`(`zIndex 2f/4f`)을 먼저 그리고 별도 루프에서 모든 `RegionPinHead`(`zIndex 10f/20f`)를 상단에 그려야 함(`c027fc5`). 단일 `Column`/`Box`로 합치면 인접 핀 라벨이 마커 본체를 가림!
-2. **`#캠핑` / `#골프` 태그 특수 분기 (`KoreaIllustratedMap.kt`)**:
-   - 우선순위: 최신 로그 태그(`골프`>`캠핑`) → 전체 로그 태그(`골프`>`캠핑`) → `RegionCategory`(`ISLAND`>`MOUNTAIN`>`SI_GUN`).
+2. **`#캠핑` / `#골프` 태그 특수 분기 (`util/MapMarkerKind.kt` → `KoreaIllustratedMap.kt`)**:
+   - 우선순위: 최신 로그 태그(`골프`>`캠핑`) → 전체 로그 태그(`골프`>`캠핑`) → `RegionCategory`(`ISLAND`>`MOUNTAIN`>`SI_GUN`). 판정 함수는 `resolveMarkerKind`(지도 상단 필터와 공유, `MapMarkerKindTest`로 고정) — 순서 변경 금지.
    - **오직 `CAMPING`/`GOLF` 마커만** 방문 시·군 민트 음영에서 **제외**하고, 라벨을 `placeTitle`(세부 장소명)로 표시할 것. 일반 시·군·섬·산 기록은 지역명 라벨과 시·군 음영 색칠을 유지할 것(`2d43cd3`).
 3. **오프라인 GPS 5단계 매칭 우선순위 (`KoreaMapCatalog.findByPointOffline`)**:
    - `1) 개별 섬 반경 → 2) 명산 반경 → 3) 시·군/대형섬 폴리곤 → 4) 꼭짓점 25km 보정 → 5) 중심점 35km` 순서 변경 금지. 3번을 먼저 실행하면 섬·산이 시·군에 흡수되어 테스트 실패!
@@ -67,8 +78,9 @@
 | 내장 갤러리 스크롤 멈춤 (`b270d69`) | `queryDeviceGallery(limit = 600)` 상한으로 과거 사진 미노출 | 제한 해제(전체 조회) 및 `추가` 버튼 필터 우측 이동으로 해결 완료 |
 | 기록 추가 화면 스와이프 유실 (`d6e9943`) | `ModalBottomSheet` 스크롤 중 아래 스와이프로 시트 닫힘 | 전체 화면 고정 `Dialog` + 작성 취소 확인 팝업으로 해결 완료 |
 | `#캠핑`/`#골프` 시·군 음영 문제 (`2d43cd3`) | 전체 기록에 음영 제외/장소명 라벨이 과적용됨 | `#캠핑`/`#골프` 태그 마커만 세부장소명·음영 제외로 수정 완료 |
-| 백업 JSON 전용 제약 | `PinLog-backup.json`에 `filesDir/media/` 바이너리 미포함 | 기기 이전 시 미디어 유실 → `JangBiByeong` ZIP 백업 패턴 이식 권장 |
-| `MainActivity.handleShareIntent` 가드 부재 | `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` / `intent.action = null` 누락 | 최근 앱 복귀 시 공유 재호출 가능 → 가드 추가 권장 |
-| `PinLogRepository.saveDatabase` 동기 I/O | `@Synchronized` 메인 스레드 `writeText` | 데이터 증가 시 `Mutex + Dispatchers.IO` 전환 권장 |
+| 백업 JSON 전용 제약 (`1fe0dec`) | `PinLog-backup.json`에 `filesDir/media/` 바이너리 미포함 | 통합 ZIP 백업/복원(`BackupArchive`, SAF 스트리밍)으로 해결 완료. JSON 공유는 보조 경로로 유지 |
+| `MainActivity.handleShareIntent` 가드 부재 (`1fe0dec`) | `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` / `intent.action = null` 누락 | 히스토리 플래그·`savedInstanceState` 가드 + 처리 후 인텐트 비움으로 해결 완료 |
+| `PinLogRepository.saveDatabase` 동기 I/O (`1fe0dec`) | `@Synchronized` 메인 스레드 `writeText` | IO 스코프 쓰기 병합(write-behind)으로 해결 완료. 강제 종료 직전 수 ms 유실 가능성은 허용 |
+| `LogEditorSheet` 취소 시 고아 미디어 (`1fe0dec`) | 복사만 되고 저장되지 않은 `media/` 파일 잔존 | 세션 파일 즉시 정리 + 수정 저장 diff 정리 + 시작 시 24h 청소로 해결 완료 |
 | `copyMediaToInternal` 2-pass 열기 | `extract(uri)` 후 `openInputStream(uri)` 재오픈 | 1회성 공유 URI에서 실패 가능성 존재 |
 | Nominatim 정책 | 무료 1 req/sec 제한, `User-Agent` 필수 | `Geocoder` 실패 시 단발 폴백으로만 사용 유지 |

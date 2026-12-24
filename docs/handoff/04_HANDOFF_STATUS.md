@@ -1,7 +1,7 @@
 # 04. PinLog 작업 인계서 (기준일: 2026-12-24)
 
 ## 1. 최신 릴리스 및 개발 이력 요약
-- **최신 배포 APK**: **PinLog v1.0.21 (빌드 #121, 커밋 `ed33205`)** — `https://github.com/kkubunge/PinLog/releases/tag/latest`
+- **최신 배포 APK**: **PinLog v1.0.24 (빌드 #124, 커밋 `1fe0dec`)** — `https://github.com/kkubunge/PinLog/releases/tag/latest`
 
 | 버전 (커밋) | 핵심 변경 마일스톤 |
 | :--- | :--- |
@@ -24,39 +24,45 @@
 | `v1.0.19`~`v1.0.20` (`73ab4ad`, `2d43cd3`) | `#캠핑`(텐트)·`#골프`(그린+깃발) 태그 전용 아이콘 추가, 해당 태그 마커만 세부 장소명 라벨 및 시·군 음영 제외 |
 | `v1.0.21` (`ed33205`) | 매일/매주 정해진 시간 갤러리 자동 스캔(WorkManager 체이닝)으로 섬·산·시·군 여행 기록 자동 등록·병합, 설정 내 `갤러리 자동 스캔` 서브 화면 (CI 15/15 테스트 통과) |
 | `v1.0.22` | 수동 "지금 바로 갤러리 스캔"에 날짜 커서 도입: 누를 때마다 이전 N일 구간으로 이어서 스캔(오늘 반복 스캔 해소), 다음 스캔 구간 표시·`오늘부터 다시` 버튼, 대량(1,500건 초과) 시 같은 구간 이어서 처리, 가장 오래된 사진 도달 시 오늘로 자동 복귀 |
-| `v1.0.23` | 지역 상세 시트에서 같은 지역·같은(겹치거나 이어지는) 기간 여행 기록을 대표 기록 하나로 합치기 (`TravelLogMerger`, 미디어 중복 제거·20개 상한, 태그·메모 합집합) |
+| `v1.0.23` (`bcd72b6`) | 지역 상세 시트에서 같은 지역·같은(겹치거나 이어지는) 기간 여행 기록을 대표 기록 하나로 합치기 (`TravelLogMerger`, 미디어 중복 제거·20개 상한, 태그·메모 합집합) |
+| `v1.0.24` (`1fe0dec`) | **통합 ZIP 백업/복원**(기록 JSON + 사진·동영상, SAF `CreateDocument` 스트리밍, ZIP/JSON 자동 판별, Zip Slip 방지) · **커스텀 태그 입력** · **지도 상단 마커 종류 필터**(시·군/산/섬/#캠핑/#골프) · **안정성 하드닝**(`saveDatabase` IO 비동기 쓰기 병합, 고아 미디어 정리 3중 장치, 공유 인텐트 재진입 가드) · `KoreaMapCatalog` KDoc 377개 정정 |
 
 ## 2. 완료된 기능 범위
 - 17개 시·도 + 377개 시·군·섬·산 + 커스텀 지역 오프라인 벡터 지도(핀치 줌 0.85~6.5x, 팬, 더블탭 확대/리셋, 나침반).
 - 시·군 통합 핀 집계 + 5종 커스텀 마커(물방울/산/야자수 섬/캠핑/골프) + 방문 횟수 1~5색 밴드 + `#캠핑`/`#골프` 음영 제외 및 세부 장소명 라벨 + 라벨/마커 레이어 분리.
 - EXIF/ISO 6709 GPS·날짜 자동 추출 + Photo Picker GPS 손실 방어(무제한 내장 갤러리 + 4단계 원본 역추적).
 - 5단계 오프라인 GPS 매칭 + Geocoder/Nominatim 하이브리드 역지오코딩, 여행 기간(`당일치기`/`N박 M일`) 자동 계산, 커스텀 지역 등록, 외부 `SEND`/`SEND_MULTIPLE` 공유 수신(최대 20개).
-- 핀 상세 시트, 닫힘 방지 전체화면 기록 작성 다이얼로그, 핀치줌 사진 뷰어 & `Media3 ExoPlayer` 동영상 재생기, 아카이브(지역별/타임라인/정복현황), 테마 3종, JSON 백업/복원, 별도 `업데이트` 서브 화면 인앱 업데이터.
-- **(신규 작업 완료)** **갤러리 자동 스캔 및 섬·산·시·군 자동 등록**: 설정 내 별도 `갤러리 자동 스캔` 서브 화면, `WorkManager` 기반 매일/매주 지정 시각 체이닝 스케줄러, 오프라인 GPS 5단계 매칭 + 연속일 클러스터링 + 균등 샘플링 + 기존 기록 병합, 별도 `auto_scan_state.json` 중복 방지, 제외 지역(거주지 등) 검색/관리, 스크린샷 제외/동영상 50MB 제한/완료 알림(`POST_NOTIFICATIONS`), 수동 즉시 스캔 및 이력 초기화.
+- 핀 상세 시트, 닫힘 방지 전체화면 기록 작성 다이얼로그, 핀치줌 사진 뷰어 & `Media3 ExoPlayer` 동영상 재생기, 아카이브(지역별/타임라인/정복현황), 테마 3종, 별도 `업데이트` 서브 화면 인앱 업데이터.
+- **갤러리 자동 스캔 및 섬·산·시·군 자동 등록**: 설정 내 별도 `갤러리 자동 스캔` 서브 화면, `WorkManager` 기반 매일/매주 지정 시각 체이닝 스케줄러, 오프라인 GPS 5단계 매칭 + 연속일 클러스터링 + 균등 샘플링 + 기존 기록 병합, 별도 `auto_scan_state.json` 중복 방지, 제외 지역(거주지 등) 검색/관리, 스크린샷 제외/동영상 50MB 제한/완료 알림(`POST_NOTIFICATIONS`), 수동 즉시 스캔(날짜 커서) 및 이력 초기화.
+- **(v1.0.24 신규)** **통합 ZIP 백업/복원**: 설정 → `통합 백업 저장`이 `pinlog_data.json` + `media/<파일>`을 SAF `CreateDocument` 출력 스트림에 바로 기록(캐시 복제 없음, 진행 표시, 실패 시 불완전 문서 삭제). `백업 가져오기`는 선두 4바이트 `PK` 헤더로 ZIP/JSON을 자동 판별하며 ZIP은 임시 폴더에 풀어 JSON 파싱 성공 후 복원 기록이 참조하는 파일만 `media/`로 이동. 기존 `기록만 공유 (JSON)` 버튼 유지.
+- **(v1.0.24 신규)** **커스텀 태그**: 기록 작성 화면에서 프리셋 10종 외 직접 입력(쉼표·`#` 구분 다중 입력, 20자 제한, `TagUtils` 정규화), 커스텀 칩은 X로 제거. 저장 시 입력창에 남은 텍스트도 태그로 포함.
+- **(v1.0.24 신규)** **지도 마커 종류 필터**: 지도 상단 칩 바(전체 / 시·군 / 산 / 섬 / #캠핑 / #골프, 다중 선택, 종류별 개수 표시, 기록 없는 종류 숨김). 마커 모양 판정 규칙(`util/MapMarkerKind.kt`)을 지도와 공유하므로 필터 결과 = 화면에 보이는 마커 모양. 필터는 지도 핀·라벨·시·군 음영에 함께 적용(세션 메모리 상태, 미영속).
+- **(v1.0.24 신규)** **안정성 하드닝**: `PinLogRepository.saveDatabase`가 메모리 상태만 즉시 갱신하고 디스크 쓰기는 `Dispatchers.IO` 스코프 + `Mutex` 직렬화 + 마지막 스냅샷만 기록(쓰기 병합)하도록 전환, 모든 변경 메서드 `@Synchronized`. 고아 미디어 정리 3중 장치(작성 취소·첨부 제거 시 세션 복사 파일 즉시 삭제 / 수정 저장 시 빠진 파일 정리 / 앱 시작 시 24시간 이상 미참조 파일 청소). `MainActivity.handleShareIntent`에 `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`·`savedInstanceState` 가드 및 처리 후 `action`/`EXTRA_STREAM`/`clipData` 비움.
 
 ## 3. 미완성 / 알려진 한계 / TODO
 - 코드 내 명시적 `TODO`/`FIXME` 없음.
-- 백업/복원이 JSON 텍스트 전용(`PinLog-backup.json`)으로 실제 사진/동영상 파일은 미포함.
-- `MainActivity.handleShareIntent`에 `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` 가드 및 `intent.action = null` 미적용.
-- `PinLogRepository.saveDatabase` 메인 스레드 동기 쓰기 및 `LogEditorSheet` 취소 시 미참조 `media/` 고아 파일 잔존.
-- `tags`는 프리셋 10종 칩 선택만 지원(커스텀 태그 입력 UI 없음).
-- `KoreaMapCatalog` 클래스 KDoc 주석의 "167개 시·군" 문구는 실제 `korea_regions.json` 377개(시·군·섬·산)로 갱신 필요.
+- 디스크 쓰기가 비동기(쓰기 지연 수 ms~수십 ms)이므로 저장 직후 프로세스가 강제 종료되면 마지막 변경이 유실될 수 있음(백업 직전에는 `awaitPendingWrites()`로 동기화).
+- 통합 백업은 취소 버튼이 없음(대용량 미디어일 때 수 분 소요 가능, 진행 표시만 제공). 복원은 기존 기록과 `id` 기준 병합이며 "전체 교체" 모드는 없음.
+- 지도 마커 필터 상태는 앱 재시작 시 초기화(설정에 저장하지 않음). 상단 `N / 377곳 · M건` 배지는 필터와 무관하게 전체 기준.
+- 커스텀 태그에 `골프`/`캠핑` 문자열이 포함되면(예: `골프여행`) 기존 `contains` 규칙대로 전용 마커·음영 제외가 적용됨(의도된 동작, 03 문서 Do Not Touch 2번).
 
 ## 4. 테스트 검증 방법
 - 로컬 저장소에 `gradlew.bat`이 없으므로 Gradle 8.9 설치 환경 또는 GitHub Actions CI(`.github/workflows/android-build.yml`)에서 아래 명령으로 검증한다.
 ```bash
 gradle testDebugUnitTest assembleDebug --stacktrace --no-daemon
 ```
-- **테스트 파일 6종 (총 22건 `@Test`)**:
+- **테스트 파일 8종 (총 27건 `@Test`)**:
   1. `AppUpdaterTest.kt` (1건): `versionCode`/`buildId` 업데이트 판정
   2. `AutoScanTest.kt` (6건): 매일/매주 스케줄(버퍼·연말 롤오버), 지역+연속일 클러스터링 및 제외 지역 필터, 균등 샘플링 및 전체 키 보존, 기존 로그 병합/`SkipAlreadyFull`/`CreateNew` 계획, 레거시 JSON 역직렬화 호환
   3. `KoreaMapCatalogTest.kt` (5건): 17시도/377지역 로드, 오프라인 GPS 매칭(제주 통합·군위 보정·해외 null), 섬·산 분리 매칭(굴업도·선자령·무의도·우도·설악산·한라산·북한산), 한국어 행정주소 정규화(동명 고성/광주 구분), 커스텀 지역(`원적산`) 등록
   4. `MediaMetadataExtractorTest.kt` (3건): ISO 6709 파싱, EXIF·동영상 UTC→KST 날짜 변환, 당일치기/N박 M일 계산
   5. `ManualScanWindowPlannerTest.kt` (4건): 수동 스캔 구간 비중첩 step-back, truncated 커서 유지·가장 오래된 미디어 도달 시 리셋, 미래/오류 커서·`ALL`·연말/윤년 경계, 레거시 `AutoScanRunSummary` JSON 호환
   6. `TravelLogMergerTest.kt` (3건): 같은 지역·겹침/인접(연쇄) 묶음 탐지, 대표 기록 유지·기간/태그/메모/별점/미디어 중복 제거 합치기, 20개 초과·다른 지역·대상 없음 거부
-- **기대 출력**: 22/22 PASS, `assembleDebug` 성공 및 `app/build/outputs/apk/debug/app-debug.apk` 생성.
+  7. `BackupArchiveTest.kt` (3건): ZIP 라운드트립(JSON+미디어, 누락 파일 집계, `PK` 헤더 판별), 경로 탈출(`media/../`)·비대상 엔트리 거부 및 하위 폴더 JSON 허용, JSON 누락 시 `IllegalArgumentException`
+  8. `MapMarkerKindTest.kt` (2건): 마커 종류 우선순위(최신 로그 태그 골프>캠핑 → 전체 태그 → 카테고리), 커스텀 태그 정규화·다중 파싱(`TagUtils`)
+- **기대 출력**: 27/27 PASS, `assembleDebug` 성공 및 `app/build/outputs/apk/debug/app-debug.apk` 생성.
 
 ## 5. 다음 개발 시작점 (Next Steps)
-1. **통합 ZIP 백업/복원 도입** (`JangBiByeong` 패턴 이식): `pinlog_data.json` + `media/` 일괄 백업·복원.
-2. **안정성 하드닝**: `MainActivity` 공유 인텐트 재진입 가드, `saveDatabase` 비동기 `Mutex + Dispatchers.IO` 전환, 미참조 미디어 고아 파일 청소기 추가.
-3. **기능 확장**: 사용자 커스텀 태그 입력, 지도 상단 태그/카테고리 필터(`#캠핑`, `#골프`, 산/섬).
+1. **백업 고도화**: 통합 백업 취소 지원(코루틴 취소 + 불완전 문서 삭제), "전체 교체" 복원 모드, 백업 파일 내 `auto_scan_state.json` 포함 여부 결정.
+2. **지도 필터 영속화/확장**: 필터 선택을 `PinLogSettings`에 저장, 커스텀 태그 기반 자유 필터(태그 검색) 추가, 상단 배지에 필터 적용 개수 병기.
+3. **실기기 회귀 확인**: 공유 → PinLog 재진입 가드(최근 앱 복귀·프로세스 재생성)와 비동기 저장 전환 후 대량 자동 스캔(1,500건) 시 저장 지연·메모리 사용량 점검.

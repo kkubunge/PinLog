@@ -1,12 +1,13 @@
 # 02. PinLog 인터페이스 및 프로토콜 명세
 
 ## 1. 데이터 모델 · Assets · 저장소 스키마
-- **저장 파일**: `appContext.filesDir/pinlog_data.json` (`Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }`) — 외부 유료 API 키 없음(무키 구조).
+- **저장 파일**: `appContext.filesDir/pinlog_data.json` (`Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }`) — 외부 유료 API 키 없음(무키 구조). 쓰기는 `pinlog_data.json.tmp` 작성 후 `renameTo`(실패 시 복사) 원자 교체이며, `Dispatchers.IO` 전용 스코프에서 `Mutex` 직렬화 + 마지막 스냅샷만 기록(쓰기 병합). 디스크 일관성이 필요한 호출자는 `awaitPendingWrites()`로 대기.
+- **통합 백업 ZIP 포맷 (`BackupArchive`)**: 엔트리 `pinlog_data.json`(루트 또는 하위 폴더 허용) + `media/<localFileName>`(참조 중인 파일만, 중복 제거, `Deflater.BEST_SPEED`). 복원 시 `media/` 하위 파일명만 추출(`^[A-Za-z0-9._-]{1,120}$`, `..` 세그먼트·디렉터리·그 외 경로 거부), 임시 폴더 `cacheDir/import_tmp_<epoch>/`에 푼 뒤 JSON 파싱 성공 → 복원 기록이 참조하는 파일만 `filesDir/media/`로 이동 → `importBackupJson`과 동일한 `id` 병합. ZIP/JSON 판별은 선두 4바이트 `50 4B 03 04`.
 - **루트 `PinLogDatabase`**: `version: Int = 1`, `logs: List<TravelLog>`, `customRegions: List<CustomRegion>`, `settings: PinLogSettings`
 - **`TravelLog`**:
   - `id`, `regionId`(`"11000"`, `"39000"`, `"IS_GULEOP"`, `"MT_BUKHANSAN"`, `"CUSTOM_<uuid8>"`)
   - `provinceName`, `cityName`, `placeTitle`, `visitDate`(`YYYY-MM-DD`, 시작일), `endDate`(`YYYY-MM-DD`, 종료일 — 비어있으면 미디어 촬영일 범위에서 자동 도출)
-  - `note`, `rating`(1~5), `tags`(프리셋 10종: `캠핑`, `골프`, `바다`, `산`, `맛집`, `카페`, `가족여행`, `혼여행`, `야경`, `드라이브`)
+  - `note`, `rating`(1~5), `tags`(프리셋 10종: `캠핑`, `골프`, `바다`, `산`, `맛집`, `카페`, `가족여행`, `혼여행`, `야경`, `드라이브` + 사용자 커스텀 태그 자유 문자열 — `TagUtils.normalizeTag`: 선행 `#` 제거·공백 축약·최대 20자, `#` 없이 저장)
   - `latitude?`, `longitude?`, `mediaItems: List<MediaItem>` (기록당 최대 `MAX_MEDIA_ITEMS = 20`), `createdAtMillis`, `updatedAtMillis`
 - **`MediaItem`**: `id`, `localFileName`(`pin_<epochMs>_<uuid8>.<ext>`), `mediaType`(`IMAGE`/`VIDEO`), `latitude?`, `longitude?`, `takenAtMillis?`, `durationMs?`, `sourceMediaKey?`(`"IMG:<id>"` / `"VID:<id>"` 자동 스캔 중복 방지 키)
 - **`CustomRegion`**:
@@ -49,8 +50,11 @@
 
 ## 3. Android Intent · 권한 · FileProvider
 - **권한**: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_MEDIA_LOCATION`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_EXTERNAL_STORAGE`(`maxSdkVersion="32"`), `REQUEST_INSTALL_PACKAGES`, `POST_NOTIFICATIONS`.
-- **수신 Intent (`MainActivity`, `singleTask`)**: `ACTION_SEND`(`image/*`, `video/*`), `ACTION_SEND_MULTIPLE`(`image/*`, `video/*`, `*/*`), `EXTRA_STREAM` + `clipData` 합산 최대 20개.
-- **발신 Intent**: 백업 내보내기 `cacheDir/exports/PinLog-backup.json` → `FileProvider` `ACTION_SEND`(`application/json`, `logs` + `customRegions` + `settings` 포함, **미디어 바이너리 미포함**). 복원 시 `migrateLegacyRegionIds()` + `customRegions` ID 병합 수행.
+- **수신 Intent (`MainActivity`, `singleTask`)**: `ACTION_SEND`(`image/*`, `video/*`), `ACTION_SEND_MULTIPLE`(`image/*`, `video/*`, `*/*`), `EXTRA_STREAM` + `clipData` 합산 최대 20개. `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` 포함 시 무시, `onCreate(savedInstanceState != null)` 시 스킵, 처리 후 `action=null`·`EXTRA_STREAM` 제거·`clipData=null`.
+- **발신 Intent / SAF**:
+  - 통합 백업 저장: `ActivityResultContracts.CreateDocument("application/zip")` 제안 파일명 `PinLog-backup-yyyyMMdd-HHmm.zip` → `openOutputStream(uri, "w")`에 `exportBackupZip` 스트리밍(실패 시 `DocumentsContract.deleteDocument`).
+  - 백업 가져오기: `OpenDocument(["application/zip", "application/json", "*/*"])` → `PK` 헤더면 `importBackupZip`, 아니면 `importBackupJson`.
+  - 기록만 공유: `cacheDir/exports/PinLog-backup.json` → `FileProvider` `ACTION_SEND`(`application/json`, `logs` + `customRegions` + `settings` 포함, **미디어 바이너리 미포함**). 복원 시 `migrateLegacyRegionIds()` + `customRegions` ID 병합 수행.
 - **FileProvider (`${applicationId}.fileprovider`)**: `cache-path`(`updates/`, `exports/`), `files-path`(`media/`).
 
 ## 4. 필요 API 키 · 토큰 · 시크릿 참조표 (평문 금지)
