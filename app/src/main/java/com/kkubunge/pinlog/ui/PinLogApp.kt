@@ -2,6 +2,7 @@ package com.kkubunge.pinlog.ui
 
 import android.app.Activity
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -122,6 +123,18 @@ fun PinLogApp(
 
     val activeSummary = remember(summaries, activeRegionId) {
         activeRegionId?.let { id -> summaries.firstOrNull { it.region.id == id } }
+    }
+
+    // 아카이브·설정 탭에서 뒤로가기하면 지도 탭으로 먼저 이동하고,
+    // 지도 탭에서 한 번 더 뒤로가기할 때 앱이 종료되도록 처리한다.
+    // (SettingsScreen 내부 서브 화면의 BackHandler가 더 안쪽에서 등록되므로 서브 화면 닫기가 우선 동작함)
+    BackHandler(
+        enabled = currentTab != PinLogTab.MAP &&
+            activeSummary == null &&
+            !editorVisible &&
+            viewingMedia == null,
+    ) {
+        currentTab = PinLogTab.MAP
     }
 
     val isSystemDark = isSystemInDarkTheme()
